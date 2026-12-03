@@ -8,7 +8,7 @@
 
   <icon type="stock">io.elementary.settings.screentime-limits</icon>
   <name>Screen Time &amp; Limits Settings</name>
-  <summary>Configure time limits and restrict application usage</summary>
+  <summary>Configure time limits and restrict application and website usage</summary>
 
   <screenshots>
     <screenshot type="default">
@@ -29,6 +29,17 @@
   <update_contact>contact_at_elementary.io</update_contact>
 
   <releases>
+    <release version="8.0.1-oculus.2" date="2026-12-03" urgency="medium">
+      <description>
+        <p>Oculus Desktop changes:</p>
+        <ul>
+          <li>Screen Time uses a single daily schedule (no separate weekday and weekend limits) stored with malcontent</li>
+          <li>Blocked apps and websites are stored with malcontent app and web filters; the separate daemon, the per-user on/off switch and the administrator-override option were removed</li>
+          <li>Screenshot needs to be retaken to match the new interface</li>
+        </ul>
+      </description>
+    </release>
+
     <release version="8.0.1" date="2024-11-20" urgency="medium">
       <description>
         <p>Minor updates:</p>

@@ -12,7 +12,7 @@ public class PC.Widgets.ControlPage : Switchboard.SettingsPage {
 
     public ControlPage (Act.User user) {
         var header = _("Other Accounts");
-        var description = _("Supervise and manage device usage with limits on Screen Time, websites, and apps. Some limits may be bypassed with an administrator's permission.");
+        var description = _("Supervise and manage device usage with limits on Screen Time, websites, and apps.");
 
         if (Utils.get_current_user () == user) {
             header = _("My Account");
@@ -20,7 +20,7 @@ public class PC.Widgets.ControlPage : Switchboard.SettingsPage {
         }
 
         Object (
-            activatable: true,
+            activatable: false,
             description: description,
             header: header,
             title: user.get_real_name (),
@@ -73,48 +73,13 @@ public class PC.Widgets.ControlPage : Switchboard.SettingsPage {
         child = box;
         show_end_title_buttons = true;
 
-        status_switch.bind_property ("active", stack, "sensitive", SYNC_CREATE);
-        status_switch.notify["active"].connect (() => {
-            set_active (status_switch.active);
-        });
-
-        get_active.begin ((obj, res) => {
-            status_switch.active = get_active.end (res);
-        });
-
-        user.changed.connect (() => {
-            get_active.begin ((obj, res) => {
-                status_switch.active = get_active.end (res);
-            });
-        });
-
         unowned var permission = Utils.get_permission ();
         permission.bind_property ("allowed", apps_box, "sensitive", SYNC_CREATE);
         permission.bind_property ("allowed", infobar, "revealed", SYNC_CREATE | INVERT_BOOLEAN);
         permission.bind_property ("allowed", internet_box, "sensitive", SYNC_CREATE);
-        permission.bind_property ("allowed", status_switch, "sensitive", SYNC_CREATE);
         permission.bind_property ("allowed", time_limit_view, "sensitive", SYNC_CREATE);
 
         update_user ();
-    }
-
-    private void set_active (bool active) {
-        unowned Polkit.Permission permission = Utils.get_permission ();
-        if (permission.allowed) {
-            Utils.get_api ().set_user_daemon_active.begin (user.get_user_name (), active);
-            apps_box.set_restrictions_active (active);
-            time_limit_view.set_active (active);
-        }
-    }
-
-    private async bool get_active () {
-        try {
-            return yield Utils.get_api ().get_user_daemon_active (user.get_user_name ());
-        } catch (Error e) {
-            warning (e.message);
-        }
-
-        return false;
     }
 
     public void update_user () {

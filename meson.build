@@ -24,20 +24,11 @@ prefix = get_option('prefix')
 datadir = join_paths(prefix, get_option('datadir'))
 libdir = join_paths(prefix, get_option('libdir'))
 
-client_path = join_paths(prefix, get_option('libexecdir'))
-client_name = 'pantheon-parental-controls-client'
-
-daemon_path = join_paths(prefix, get_option('bindir'))
-daemon_name = 'pantheon-parental-controls-daemon'
-daemon_conf_dir = join_paths(prefix, get_option('datadir'), 'pantheon-parental-controls')
-daemon_local_conf_dir = join_paths(get_option('sharedstatedir'), 'pantheon-parental-controls')
-
 polkit_dep = dependency('polkit-gobject-1')
 polkit_actiondir = polkit_dep.get_pkgconfig_variable('actiondir', define_variable: ['prefix', prefix])
 
 glib_dep = dependency('glib-2.0')
 gio_dep = dependency('gio-2.0')
-gio_unix_dep = dependency('gio-unix-2.0')
 gobject_dep = dependency('gobject-2.0')
 granite_dep = dependency('granite-7', version: '>= 7.4.0')
 gtk_dep = dependency('gtk4')
@@ -46,7 +37,6 @@ flatpak_dep = dependency('flatpak')
 malcontent_dep = dependency('malcontent-0')
 hdy_dep = dependency('libadwaita-1')
 accountsservice_dep = dependency('accountsservice')
-systemd_dep = dependency('systemd')
 posix_dep = meson.get_compiler('vala').find_library('posix')
 
 subdir('data')

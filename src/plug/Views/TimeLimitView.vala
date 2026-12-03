@@ -19,7 +19,6 @@ public class PC.Widgets.TimeLimitView : Gtk.Box {
     private Granite.HeaderLabel label;
     private Mct.Manager? malcontent = null;
     private bool loading = false;
-    private bool daemon_active = true;
 
     public TimeLimitView (Act.User user) {
         Object (user: user);
@@ -138,18 +137,12 @@ public class PC.Widgets.TimeLimitView : Gtk.Box {
         }
     }
 
-    // Called by ControlPage when the whole restriction set is toggled
-    public void set_active (bool active) {
-        daemon_active = active;
-        apply_limits ();
-    }
-
     private void apply_limits () {
         if (loading || malcontent == null || !Utils.get_permission ().get_allowed ()) {
             return;
         }
 
-        var enforced = enable_switch.active && daemon_active;
+        var enforced = enable_switch.active;
 
         var builder = new Mct.SessionLimitsBuilder ();
         builder.set_daily_schedule (

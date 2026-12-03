@@ -1,57 +1,9 @@
-configuration_data = configuration_data()
-configuration_data.set('DAEMON_PATH', join_paths(daemon_path, daemon_name))
-configuration_data.set('GETTEXT_PACKAGE', gettext_name)
-configuration_data.set('CLIENT_PATH', join_paths(client_path, client_name))
-
-dbus_dep = dependency('dbus-1')
-
-systemd_system_unit_dir = get_option('systemdsystemunitdir')
-if systemd_system_unit_dir == ''
-    systemd_system_unit_dir = systemd_dep.get_variable('systemdsystemunitdir', pkgconfig_define: ['rootprefix', prefix])
-endif
-
-systemd_user_unit_dir = get_option('systemduserunitdir')
-if systemd_user_unit_dir == ''
-    systemd_user_unit_dir = systemd_dep.get_variable('systemduserunitdir', pkgconfig_define: ['prefix', prefix])
-endif
-
-configure_file(
-    input: 'pantheon-parental-controls-client.service.in',
-    output: 'pantheon-parental-controls-client.service',
-    configuration: configuration_data,
-    install_dir: systemd_user_unit_dir
-)
-
-configure_file(
-    input: 'pantheon-parental-controls.service.in',
-    output: 'pantheon-parental-controls.service',
-    configuration: configuration_data,
-    install_dir: systemd_system_unit_dir
-)
-
 i18n.merge_file(
     input: 'screentime-limits.policy.in',
     output: gettext_name + '.policy',
     po_dir: meson.source_root() / 'po' / 'extra',
     install: true,
     install_dir: polkit_actiondir
-)
-
-configure_file(
-    input: 'org.pantheon.ParentalControls.service.in',
-    output: 'org.pantheon.ParentalControls.service',
-    configuration: configuration_data,
-    install_dir: dbus_dep.get_pkgconfig_variable('system_bus_services_dir', define_variable: ['datadir', datadir])
-)
-
-install_data(
-    'org.pantheon.ParentalControls.conf',
-    install_dir: join_paths(datadir, 'dbus-1', 'system.d')
-)
-
-install_data(
-    'daemon.conf',
-    install_dir: daemon_conf_dir
 )
 
 i18n.merge_file(

@@ -14,6 +14,8 @@ public class PC.Widgets.InternetBox : Gtk.Box {
     private Gtk.ListBox list_box;
     private Granite.ValidatedEntry entry;
     private Gtk.Button add_button;
+    private Mct.Manager? malcontent = null;
+    private bool loading = false;
 
     public InternetBox (Act.User user) {
         Object (user: user);
@@ -89,17 +91,33 @@ public class PC.Widgets.InternetBox : Gtk.Box {
 
     private async void load_existing () {
         try {
-            string[] block_urls = yield Utils.get_api ().get_user_daemon_block_urls (user.get_user_name ());
-            foreach (unowned string url in block_urls) {
-                add_entry (url);
+            malcontent = new Mct.Manager (yield GLib.Bus.@get (GLib.BusType.SYSTEM));
+        } catch (Error e) {
+            warning ("Unable to init malcontent support: %s", e.message);
+            sensitive = false;
+            return;
+        }
+
+        try {
+            var web_filter = yield malcontent.get_web_filter_async (user.uid, Mct.ManagerGetValueFlags.NONE, null);
+            if (web_filter.get_filter_type () == Mct.WebFilterType.BLOCKLIST) {
+                unowned var custom = web_filter.get_custom_block_list ();
+                loading = true;
+                if (custom != null) {
+                    foreach (unowned string url in custom) {
+                        add_entry (url);
+                    }
+                }
+                loading = false;
             }
         } catch (Error e) {
-            critical (e.message);
+            loading = false;
+            warning ("Unable to get malcontent web filter: %s", e.message);
         }
     }
 
     private void update_block_urls () {
-        if (!Utils.get_permission ().get_allowed ()) {
+        if (loading || malcontent == null || !Utils.get_permission ().get_allowed ()) {
             return;
         }
 
@@ -134,10 +152,19 @@ public class PC.Widgets.InternetBox : Gtk.Box {
         // SECTION end
         entry.text = "";
 
-        // We necessary to clean a table rules before saving the configuration file
-        Utils.get_api ().set_user_daemon_active.begin (user.get_user_name (), false);
-        Utils.get_api ().set_user_daemon_block_urls.begin (user.get_user_name (), block_urls);
-        Utils.get_api ().set_user_daemon_active.begin (user.get_user_name (), true);
+        var builder = new Mct.WebFilterBuilder ();
+        builder.set_filter_type (block_urls.length > 0 ? Mct.WebFilterType.BLOCKLIST : Mct.WebFilterType.NONE);
+        foreach (unowned var host in block_urls) {
+            if (Mct.WebFilter.validate_domain_name (host)) {
+                builder.add_custom_block_list_entry (host);
+            }
+        }
+
+        try {
+            malcontent.set_web_filter (user.uid, builder.end (), Mct.ManagerSetValueFlags.INTERACTIVE);
+        } catch (Error e) {
+            warning ("Failed to set malcontent web filter: %s", e.message);
+        }
     }
 
     private void on_entry_activate () {

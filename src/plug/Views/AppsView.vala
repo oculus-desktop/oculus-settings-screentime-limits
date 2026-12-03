@@ -10,10 +10,10 @@ public class PC.Widgets.AppsBox : Gtk.Grid {
 
     private Gtk.ListBox list_box;
     private AppChooser apps_dialog;
-    private Gtk.Switch admin_switch_btn;
     private Gtk.Button clear_button;
 
-    private Mct.Manager malcontent;
+    private Mct.Manager? malcontent = null;
+    private bool loading = false;
 
     public AppsBox (Act.User user) {
         Object (user: user);
@@ -74,20 +74,9 @@ public class PC.Widgets.AppsBox : Gtk.Grid {
         };
         frame.add_css_class (Granite.STYLE_CLASS_VIEW);
 
-        var admin_label = new Gtk.Label (_("Allow access to these apps with admin permission:")) {
-            halign = END
-        };
-
-        admin_switch_btn = new Gtk.Switch () {
-            halign = START
-        };
-        admin_switch_btn.notify["active"].connect (update_admin);
-
         row_spacing = 6;
         attach (header_label, 0, 0, 2);
         attach (frame, 0, 1, 2);
-        attach (admin_label, 0, 2);
-        attach (admin_switch_btn, 1, 2);
 
         load_existing.begin ();
 
@@ -133,22 +122,12 @@ public class PC.Widgets.AppsBox : Gtk.Grid {
         update_targets ();
     }
 
-    private void update_admin () {
-        update_sensitivity ();
-
-        if (Utils.get_permission ().get_allowed ()) {
-            Utils.get_api ().set_user_daemon_admin.begin (user.get_user_name (), admin_switch_btn.get_active ());
-        }
-    }
-
     private void update_targets () {
         update_sensitivity ();
 
-        if (!Utils.get_permission ().get_allowed ()) {
+        if (loading || malcontent == null || !Utils.get_permission ().get_allowed ()) {
             return;
         }
-
-        string[] targets = {};
 
         var app_filter_builder = new Mct.AppFilterBuilder ();
 
@@ -159,41 +138,29 @@ public class PC.Widgets.AppsBox : Gtk.Grid {
                     app_filter_builder.blocklist_flatpak_ref (flatpak_ref);
                 }
             } else {
-                targets += Utils.info_to_exec_path (entry.app_info, null);
+                // Only honoured by malcontent-aware launchers; apps on Oculus are Flatpaks
+                app_filter_builder.blocklist_path (exec_path (entry.app_info));
             }
         }
 
-        if (malcontent != null) {
-            try {
-                malcontent.set_app_filter (user.uid, app_filter_builder.end (), Mct.ManagerSetValueFlags.NONE);
-            } catch (Error e) {
-                warning ("Failed to set malcontent app filter: %s", e.message);
-            }
+        try {
+            malcontent.set_app_filter (user.uid, app_filter_builder.end (), Mct.ManagerSetValueFlags.INTERACTIVE);
+        } catch (Error e) {
+            warning ("Failed to set malcontent app filter: %s", e.message);
+        }
+    }
+
+    private static string exec_path (AppInfo info) {
+        var exec = info.get_executable ();
+        if (exec.has_prefix (GLib.Path.DIR_SEPARATOR_S)) {
+            return exec;
         }
 
-        Utils.get_api ().set_user_daemon_targets.begin (user.get_user_name (), targets);
+        return Environment.find_program_in_path (exec) ?? exec;
     }
 
     private void update_sensitivity () {
         clear_button.sensitive = (entries.length () > 0);
-    }
-
-    public void set_restrictions_active (bool active) {
-        if (malcontent == null) {
-            return;
-        }
-
-        // Clear the restrictions list if restrictions are disabled for this user
-        if (!active) {
-            var app_filter_builder = new Mct.AppFilterBuilder ();
-            try {
-                malcontent.set_app_filter (user.uid, app_filter_builder.end (), Mct.ManagerSetValueFlags.NONE);
-            } catch (Error e) {
-                warning ("Failed to set malcontent app filter: %s", e.message);
-            }
-        } else {
-            update_targets ();
-        }
     }
 
     private async void load_existing () {
@@ -213,29 +180,12 @@ public class PC.Widgets.AppsBox : Gtk.Grid {
             }
         }
 
-        try {
-            string[] targets = yield Utils.get_api ().get_user_daemon_targets (user.get_user_name ());
-            bool admin = yield Utils.get_api ().get_user_daemon_admin (user.get_user_name ());
-            admin_switch_btn.set_active (admin);
-
-            List<AppInfo> infos = AppInfo.get_all ();
-            foreach (unowned GLib.AppInfo info in infos) {
-                unowned DesktopAppInfo desktop_app = (DesktopAppInfo)info;
-                if (desktop_app.has_key ("X-Flatpak")) {
-                    // Show the flatpak in the app list if it's been blocked for this user
-                    if (app_filter != null && !app_filter.is_appinfo_allowed (desktop_app)) {
-                        load_info (info);
-                    }
-
-                    continue;
-                }
-
-                if (info.should_show () && Utils.info_to_exec_path (info, null) in targets) {
-                    load_info (info);
-                }
+        loading = true;
+        foreach (unowned GLib.AppInfo info in AppInfo.get_all ()) {
+            if (info.should_show () && app_filter != null && !app_filter.is_appinfo_allowed (info)) {
+                load_info (info);
             }
-        } catch (Error e) {
-            warning (e.message);
         }
+        loading = false;
     }
 }
