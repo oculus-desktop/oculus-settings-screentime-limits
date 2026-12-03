@@ -26,7 +26,6 @@
 
         private AppRestriction app_restriction;
         private WebRestriction web_restriction;
-        private TimeRestriction time_restriction;
 
         private UserConfig config;
         public ISession session;
@@ -43,15 +42,6 @@
 
             app_restriction = new AppRestriction (config);
             web_restriction = new WebRestriction (config);
-
-            time_restriction = new TimeRestriction (config);
-            time_restriction.terminate.connect (() => {
-                try {
-                    session.terminate ();
-                } catch (GLib.Error e) {
-                    critical (e.message);
-                }
-            });
         }
 
         public string get_id () {
@@ -65,7 +55,6 @@
         private void start () {
             controller.add_restriction (app_restriction);
             controller.add_restriction (web_restriction);
-            controller.add_restriction (time_restriction);
         }
 
         public void update () {
@@ -80,7 +69,6 @@
         public void stop () {
             controller.remove_restriction (app_restriction);
             controller.remove_restriction (web_restriction);
-            controller.remove_restriction (time_restriction);
         }
     }
 }

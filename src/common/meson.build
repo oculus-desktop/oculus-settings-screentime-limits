@@ -17,7 +17,4 @@ common_files_minimal += configure_file(
 
 common_files = common_files_minimal
 common_files += files(
-    'PAM/Writer.vala',
-    'PAM/Token.vala',
-    'PAM/Reader.vala'
 )

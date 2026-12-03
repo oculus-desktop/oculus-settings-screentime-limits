@@ -9,7 +9,6 @@ daemon_files = files(
     'Interfaces.vala',
     'Daemon.vala',
     'Restrictions/WebRestriction.vala',
-    'Restrictions/TimeRestriction.vala',
     'Restrictions/AppRestriction.vala'
 )
 

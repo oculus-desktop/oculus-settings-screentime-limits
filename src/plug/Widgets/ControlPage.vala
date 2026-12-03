@@ -103,7 +103,7 @@ public class PC.Widgets.ControlPage : Switchboard.SettingsPage {
         if (permission.allowed) {
             Utils.get_api ().set_user_daemon_active.begin (user.get_user_name (), active);
             apps_box.set_restrictions_active (active);
-            time_limit_view.update_pam (active);
+            time_limit_view.set_active (active);
         }
     }
 

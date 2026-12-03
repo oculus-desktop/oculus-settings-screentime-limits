@@ -131,33 +131,6 @@ namespace PC.Daemon {
             }
         }
 
-        public void add_restriction_for_user (
-            string input,
-            bool clean,
-            BusName sender
-        ) throws GLib.Error, ParentalControlsError {
-            if (!get_sender_is_authorized (sender)) {
-                throw new ParentalControlsError.NOT_AUTHORIZED ("Error: sender not authorized");
-            }
-
-            ensure_pam_lightdm_enabled ();
-
-            var writer = PAM.Writer.new_for_time ();
-            writer.add_restriction_for_user (input, clean);
-        }
-
-        public void remove_restriction_for_user (
-            string username,
-            BusName sender
-        ) throws GLib.Error, ParentalControlsError {
-            if (!get_sender_is_authorized (sender)) {
-                throw new ParentalControlsError.NOT_AUTHORIZED ("Error: sender not authorized");
-            }
-
-            var writer = PAM.Writer.new_for_time ();
-            writer.remove_restriction_for_user (username);
-        }
-
         public void lock_dock_icons_for_user (
             string username,
             bool lock,
@@ -290,49 +263,6 @@ namespace PC.Daemon {
             var current_handler = SessionManager.get_default ().current_handler;
             if (current_handler != null) {
                 current_handler.update ();
-            }
-        }
-
-        private void ensure_pam_lightdm_enabled () {
-            // Prioritize user config over system
-            var config_dirs = new (unowned string)[0] { Environment.get_user_config_dir () };
-            foreach (unowned var dir in Environment.get_system_config_dirs ()) {
-                config_dirs += dir;
-            }
-
-            string? path = null;
-            foreach (unowned var dir in config_dirs) {
-                var file_path = Path.build_filename (dir, "pam.d", "lightdm");
-                if (FileUtils.test (file_path, EXISTS)) {
-                    path = file_path;
-                    break;
-                }
-            }
-
-            if (path == null) {
-                critical ("No pam.d lightdm found");
-                return;
-            }
-
-            string contents;
-            try {
-                FileUtils.get_contents (path, out contents);
-            } catch (FileError e) {
-                warning (e.message);
-                return;
-            }
-
-            string conf_line = "\naccount required pam_time.so";
-            if (conf_line in contents) {
-                return;
-            }
-
-            contents += conf_line;
-
-            try {
-                FileUtils.set_contents (path, contents);
-            } catch (FileError e) {
-                warning ("%s\n", e.message);
             }
         }
 
