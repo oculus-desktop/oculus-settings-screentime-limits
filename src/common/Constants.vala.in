@@ -21,7 +21,7 @@
  */
 
 namespace PC.Constants {
-    public const string PARENTAL_CONTROLS_ACTION_ID = "io.elementary.settings.screentime-limits.administration";
+    public const string PARENTAL_CONTROLS_ACTION_ID = "com.oculusdesktop.settings.screentime-limits.administration";
     public const string GETTEXT_PACKAGE = "@GETTEXT_PACKAGE@";
     public const string LOCALEDIR = "@LOCALEDIR@";
 }

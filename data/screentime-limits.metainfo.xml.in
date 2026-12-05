@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="addon">
-  <id>io.elementary.settings.screentime-limits</id>
-  <extends>io.elementary.settings</extends>
-  <translation type="gettext">io.elementary.settings.screentime-limits</translation>
+  <id>com.oculusdesktop.settings.screentime-limits</id>
+  <extends>com.oculusdesktop.settings</extends>
+  <translation type="gettext">com.oculusdesktop.settings.screentime-limits</translation>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0</project_license>
 
-  <icon type="stock">io.elementary.settings.screentime-limits</icon>
+  <icon type="stock">com.oculusdesktop.settings.screentime-limits</icon>
   <name>Screen Time &amp; Limits Settings</name>
   <summary>Configure time limits and restrict application and website usage</summary>
   <description>
@@ -29,6 +29,11 @@
   <project_group>Oculus Desktop</project_group>
 
   <releases>
+    <release version="27.0" date="2026-12-05" urgency="medium">
+      <description>
+        <p>Part of Oculus Desktop 27.0.</p>
+      </description>
+    </release>
     <release version="8.0.1-oculus.2" date="2026-12-03" urgency="medium">
       <description>
         <p>Oculus Desktop changes:</p>

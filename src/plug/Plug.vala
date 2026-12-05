@@ -32,10 +32,10 @@ public class PC.Plug : Switchboard.Plug {
 
         Object (
             category: Category.SYSTEM,
-            code_name: "io.elementary.settings.screentime-limits",
+            code_name: "com.oculusdesktop.settings.screentime-limits",
             display_name: _("Screen Time & Limits"),
             description: _("Configure time limits and restrict application usage"),
-            icon: "io.elementary.settings.screentime-limits",
+            icon: "com.oculusdesktop.settings.screentime-limits",
             supported_settings: settings
         );
     }
