@@ -24,6 +24,7 @@ shared_module(
     common_files,
     dependencies: [
         accountsservice_dep,
+        appstream_dep,
         glib_dep,
         gio_dep,
         gobject_dep,

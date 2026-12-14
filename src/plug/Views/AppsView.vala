@@ -13,6 +13,10 @@ public class PC.Widgets.AppsBox : Gtk.Grid {
     private AppChooser? apps_dialog = null;
     private Gtk.Button add_button;
     private Gtk.Button clear_button;
+    private Gtk.DropDown age_dropdown;
+    private bool updating_age = false;
+    /* What the dropdown offers; 0 is no limit */
+    private const uint[] AGES = { 0, 3, 7, 12, 16 };
 
     public AppsBox (PC.Backend backend) {
         Object (backend: backend);
@@ -71,9 +75,29 @@ public class PC.Widgets.AppsBox : Gtk.Grid {
         };
         frame.add_css_class (Granite.STYLE_CLASS_VIEW);
 
+        string[] ages = { _("Any age") };
+        for (int i = 1; i < AGES.length; i++) {
+            ages += _("Ages %u and under").printf (AGES[i]);
+        }
+        age_dropdown = new Gtk.DropDown.from_strings (ages) {
+            valign = CENTER
+        };
+        age_dropdown.notify["selected"].connect (() => {
+            if (!updating_age) {
+                save_age.begin ();
+            }
+        });
+        var age_label = new Granite.HeaderLabel (_("Age Rating")) {
+            mnemonic_widget = age_dropdown,
+            secondary_text = _("Apps rated for older ages can't be installed without permission"),
+            hexpand = true
+        };
+
         row_spacing = 6;
-        attach (header_label, 0, 0, 2);
-        attach (frame, 0, 1, 2);
+        attach (age_label, 0, 0);
+        attach (age_dropdown, 1, 0);
+        attach (header_label, 0, 1, 2);
+        attach (frame, 0, 2, 2);
 
         backend.changed.connect (() => load_existing.begin ());
         load_existing.begin ();
@@ -147,10 +171,63 @@ public class PC.Widgets.AppsBox : Gtk.Grid {
         }
     }
 
+    /* The strongest of each kind of content an app may have to suit `age`, as malcontent writes it */
+    private static Variant age_filter (uint age) {
+        var values = new VariantBuilder (new VariantType ("a{ss}"));
+        foreach (unowned var id in AppStream.ContentRating.get_all_rating_ids ()) {
+            var value = AppStream.ContentRating.attribute_from_csm_age (id, age);
+            if (value == AppStream.ContentRatingValue.UNKNOWN) {
+                value = AppStream.ContentRatingValue.NONE;
+            }
+            values.add ("{ss}", id, value.to_string ());
+        }
+        return new Variant.tuple ({ new Variant.string ("oars-1.1"), values.end () });
+    }
+
+    /* The offered age closest to what a filter set elsewhere allows */
+    private static uint age_index (Variant? filter) {
+        if (filter == null || filter.get_child_value (1).n_children () == 0) {
+            return 0;
+        }
+        var map = filter.get_child_value (1);
+        uint age = 0;
+        for (size_t i = 0; i < map.n_children (); i++) {
+            var entry = map.get_child_value (i);
+            var value = AppStream.ContentRatingValue.from_string (entry.get_child_value (1).get_string ());
+            age = uint.max (age, AppStream.ContentRating.attribute_to_csm_age (
+                entry.get_child_value (0).get_string (), value));
+        }
+        uint index = 1;
+        for (int i = 1; i < AGES.length; i++) {
+            if (AGES[i] <= age) {
+                index = i;
+            }
+        }
+        return index;
+    }
+
+    private async void save_age () {
+        var age = AGES[age_dropdown.selected];
+        var values = new VariantBuilder (new VariantType ("a{sv}"));
+        if (age > 0) {
+            values.add ("{sv}", "OarsFilter", age_filter (age));
+        }
+        try {
+            yield backend.set_policy ("apps", values.end (), { "OarsFilter" });
+        } catch (Error e) {
+            DBusError.strip_remote_error (e);
+            backend.failed (e.message);
+        }
+    }
+
     private async void load_existing () {
         try {
             apps = yield backend.get_apps ();
-            var filter = Mct.AppFilter.deserialize (yield backend.get_policy ("apps"), 0);
+            var policy = yield backend.get_policy ("apps");
+            var filter = Mct.AppFilter.deserialize (policy, 0);
+            updating_age = true;
+            age_dropdown.selected = age_index (policy.lookup_value ("OarsFilter", new VariantType ("(sa{ss})")));
+            updating_age = false;
 
             if (apps_dialog != null) {
                 apps_dialog.destroy ();

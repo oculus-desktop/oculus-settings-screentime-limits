@@ -117,7 +117,11 @@ public class PC.Widgets.Requests : Gtk.Box {
         string what;
         switch (request.get_string_member ("kind")) {
             case "install":
+                var age = request.has_member ("age") ? request.get_string_member ("age") : "";
                 what = _("Install %s").printf (request.get_string_member ("message"));
+                if (age != "" && age != "0") {
+                    what = _("%s (ages %s and up)").printf (what, age);
+                }
                 break;
             case "website":
                 what = _("Visit %s").printf (request.get_string_member ("detail"));

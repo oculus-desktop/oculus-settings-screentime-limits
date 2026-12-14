@@ -205,6 +205,23 @@ public class PC.Widgets.FamilyPage : Switchboard.SettingsPage {
         }
     }
 
+    /* "" unless that computer's Tailscale sign-in runs out within two weeks, or has */
+    private static string expiry_warning (Json.Object device) {
+        if (!device.has_member ("key-expires")) {
+            return "";
+        }
+        var expires = device.get_int_member ("key-expires");
+        if (device.get_boolean_member ("key-expired")) {
+            return _("Its Tailscale sign-in has expired");
+        }
+        var when = expires > 0 ? new DateTime.from_unix_local (expires) : null;
+        if (when == null || when.difference (new DateTime.now_local ()) > 14 * TimeSpan.DAY) {
+            return "";
+        }
+        return _("Its Tailscale sign-in expires on %s. Turn off key expiry for it, or sign in again on it.")
+            .printf (when.format ("%x"));
+    }
+
     private void add_device_row (Json.Object device) {
         var id = device.get_string_member ("id");
         var name = device.get_string_member ("device-name");
@@ -214,6 +231,10 @@ public class PC.Widgets.FamilyPage : Switchboard.SettingsPage {
             subtitle = Markup.escape_text (_("Sign in with: ssh %s@%s").printf (account, name)),
             subtitle_selectable = true
         };
+        var expiry = expiry_warning (device);
+        if (expiry != "") {
+            row.subtitle += "\n" + Markup.escape_text (expiry);
+        }
 
         var desktop = remove_button (_("Open Desktop"));
         desktop.clicked.connect (() => {

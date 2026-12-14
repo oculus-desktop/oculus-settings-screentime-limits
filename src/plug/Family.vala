@@ -22,6 +22,8 @@ namespace PC {
         public abstract async string set_device_policy (string link_id, string user, string kind, string value,
                                                         string base_revision) throws GLib.Error;
         public abstract async string get_applications (string user) throws GLib.Error;
+        public abstract async string get_week (string user) throws GLib.Error;
+        public abstract async void set_week (string user, string plan) throws GLib.Error;
         public abstract async string get_app_usage (string user, string date) throws GLib.Error;
         public abstract async string get_device_app_usage (string link_id, string user, string date) throws GLib.Error;
         public abstract async string view_screen (string link_id, string user) throws GLib.Error;

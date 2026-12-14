@@ -166,6 +166,11 @@ public class PC.LocalBackend : Backend {
     }
 
     public override async Variant get_policy (string kind) throws Error {
+        // Weekend hours are the family service's own, not malcontent's
+        if (kind == "week") {
+            var service = yield FamilyService.get_default ();
+            return Variant.parse (new VariantType ("a{sv}"), yield service.get_week (user.user_name));
+        }
         var mct = yield get_manager ();
         switch (kind) {
             case "limits":
@@ -183,6 +188,11 @@ public class PC.LocalBackend : Backend {
     protected override async void write_policy (string kind, Variant values, owned string[] keys) throws Error {
         var mct = yield get_manager ();
         var value = merge (yield get_policy (kind), values, keys);
+        if (kind == "week") {
+            var service = yield FamilyService.get_default ();
+            yield service.set_week (user.user_name, value.print (true));
+            return;
+        }
         switch (kind) {
             case "limits":
                 yield mct.set_session_limits_async (
@@ -395,6 +405,9 @@ public class PC.RemoteBackend : Backend {
 
     public override async Variant get_policy (string kind) throws Error {
         unowned var current = yield get_state ();
+        if (!current.has_member (kind)) {
+            throw new IOError.NOT_SUPPORTED (_("That computer needs an update for this."));
+        }
         return Variant.parse (new VariantType ("a{sv}"), current.get_string_member (kind));
     }
 
@@ -408,6 +421,10 @@ public class PC.RemoteBackend : Backend {
             var reply = parser.get_root ().get_object ();
             state.set_string_member (kind, reply.get_string_member ("value"));
             state.set_string_member (kind + "-revision", reply.get_string_member ("revision"));
+            // Weekend hours change that computer's limits too
+            if (kind == "week") {
+                yield load ();
+            }
         } catch (Error e) {
             // What is on screen may not be what that computer has
             yield load ();
