@@ -5,10 +5,14 @@
  */
 
 public class PC.Widgets.ControlPage : Switchboard.SettingsPage {
-    public weak Act.User user { get; construct; }
+    public PC.Backend backend { get; construct; }
+    /* The account on this computer, or null for one on another */
+    public weak Act.User? user { get; construct; }
     public Gtk.Stack stack;
     private TimeLimitView time_limit_view;
-    private AppsBox apps_box;
+    private Gtk.InfoBar notice;
+    private Gtk.Label notice_label;
+    private string device_name = "";
 
     public ControlPage (Act.User user) {
         var header = _("Other Accounts");
@@ -21,6 +25,7 @@ public class PC.Widgets.ControlPage : Switchboard.SettingsPage {
 
         Object (
             activatable: false,
+            backend: new PC.LocalBackend (user),
             description: description,
             header: header,
             title: user.get_real_name (),
@@ -28,15 +33,32 @@ public class PC.Widgets.ControlPage : Switchboard.SettingsPage {
             user: user
         );
     }
+
+    /* An account on a computer managed from here; they are listed under its name */
+    public ControlPage.remote (PC.RemoteBackend backend, string device_name) {
+        Object (
+            activatable: false,
+            backend: backend,
+            description: _("Limits on Screen Time, websites, and apps on %s. Changes apply there.").printf (device_name),
+            header: device_name,
+            title: backend.user_name,
+            status: backend.user_name,
+            with_avatar: true
+        );
+        this.device_name = device_name;
+    }
+
     construct {
-        time_limit_view = new TimeLimitView (user);
-        var internet_box = new InternetBox (user);
-        apps_box = new AppsBox (user);
+        var person = user != null ? user.get_real_name () : title;
+        time_limit_view = new TimeLimitView (backend, person);
+        var internet_box = new InternetBox (backend);
+        var apps_box = new AppsBox (backend);
 
         stack = new Gtk.Stack ();
         stack.add_titled (time_limit_view, "general", _("Screen Time"));
         stack.add_titled (internet_box, "internet", _("Internet"));
         stack.add_titled (apps_box, "apps", _("Applications"));
+        stack.add_titled (new UsageView (backend), "usage", _("Activity"));
 
         var switcher = new Gtk.StackSwitcher () {
             halign = CENTER,
@@ -52,39 +74,78 @@ public class PC.Widgets.ControlPage : Switchboard.SettingsPage {
             switcher_child = switcher_child.get_next_sibling ();
         }
 
-        var lock_button = new Gtk.LockButton (Utils.get_permission ());
-
-        var infobar_label = new Gtk.Label (_("Some settings require administrator rights to be changed")) {
+        notice_label = new Gtk.Label ("") {
             wrap = true
         };
-
-        var infobar = new Gtk.InfoBar () {
-            margin_bottom = 9
+        notice = new Gtk.InfoBar () {
+            margin_bottom = 9,
+            revealed = false
         };
-        infobar.add_css_class (Granite.STYLE_CLASS_FRAME);
-        infobar.add_child (infobar_label);
-        infobar.add_action_widget (lock_button, 1);
+        notice.add_css_class (Granite.STYLE_CLASS_FRAME);
+        notice.add_child (notice_label);
 
         var box = new Gtk.Box (VERTICAL, 0);
-        box.append (infobar);
+        box.append (notice);
         box.append (switcher);
         box.append (stack);
 
         child = box;
         show_end_title_buttons = true;
 
-        unowned var permission = Utils.get_permission ();
-        permission.bind_property ("allowed", apps_box, "sensitive", SYNC_CREATE);
-        permission.bind_property ("allowed", infobar, "revealed", SYNC_CREATE | INVERT_BOOLEAN);
-        permission.bind_property ("allowed", internet_box, "sensitive", SYNC_CREATE);
-        permission.bind_property ("allowed", time_limit_view, "sensitive", SYNC_CREATE);
+        backend.bind_property ("can-edit", apps_box, "sensitive", SYNC_CREATE);
+        backend.bind_property ("can-edit", internet_box, "sensitive", SYNC_CREATE);
+        backend.bind_property ("can-edit", time_limit_view, "sensitive", SYNC_CREATE);
+        backend.failed.connect ((message) => show_notice (message, ERROR));
 
-        update_user ();
+        if (user != null) {
+            unowned var permission = Utils.get_permission ();
+            notice_label.label = _("Some settings require administrator rights to be changed");
+            notice.add_action_widget (new Gtk.LockButton (permission), 1);
+            permission.bind_property ("allowed", notice, "revealed", SYNC_CREATE | INVERT_BOOLEAN);
+            update_user ();
+        }
+
+        // Once constructed, so that the name of the computer is known
+        if (user == null) {
+            unowned var remote = (PC.RemoteBackend) backend;
+            remote.changed.connect (on_remote_loaded);
+            // Whenever the page is shown again, what it shows may be old
+            map.connect (() => {
+                if (remote.saving == 0) {
+                    remote.load.begin ();
+                }
+            });
+        }
+    }
+
+    private void on_remote_loaded () {
+        unowned var remote = (PC.RemoteBackend) backend;
+        if (remote.person_name != "") {
+            title = remote.person_name;
+            time_limit_view.person = remote.person_name;
+        }
+        avatar_paintable = remote.picture;
+        notice.revealed = false;
+        if (remote.offline && remote.fetched != null) {
+            show_notice (_("%s can't be reached. It has to be online to change these settings. Last read: %s")
+                .printf (device_name, Granite.DateTime.get_relative_datetime (remote.fetched)), WARNING);
+        }
+    }
+
+    private void show_notice (string message, Gtk.MessageType type) {
+        if (user == null) {
+            notice_label.label = message;
+            notice.message_type = type;
+            notice.revealed = true;
+        } else {
+            warning (message);
+        }
     }
 
     public void update_user () {
         title = user.get_real_name ();
         status = user.get_user_name ();
+        time_limit_view.person = title;
 
         try {
             avatar_paintable = Gdk.Texture.from_filename (user.get_icon_file ());

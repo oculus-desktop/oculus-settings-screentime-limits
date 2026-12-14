@@ -11,7 +11,13 @@ public class PC.Widgets.AppChooser : Granite.Dialog {
     private Gtk.ListBox listbox;
     private Gtk.SearchEntry search_entry;
 
-    public signal void app_chosen (AppInfo info);
+    public signal void app_chosen (PC.AppEntry app);
+
+    public AppChooser (GenericArray<PC.AppEntry> apps) {
+        foreach (unowned var app in apps.data) {
+            listbox.append (new PC.Widgets.AppRow (app));
+        }
+    }
 
     construct {
         search_entry = new Gtk.SearchEntry () {
@@ -45,13 +51,6 @@ public class PC.Widgets.AppChooser : Granite.Dialog {
         get_content_area ().append (box);
         add_button (_("Cancel"), Gtk.ResponseType.CANCEL);
 
-        foreach (var _info in AppInfo.get_all ()) {
-            if (_info.should_show ()) {
-                var row = new PC.Widgets.AppRow (_info);
-                listbox.prepend (row);
-            }
-        }
-
         response.connect (hide);
 
         listbox.row_activated.connect (on_app_selected);
@@ -65,21 +64,18 @@ public class PC.Widgets.AppChooser : Granite.Dialog {
         var row_1 = (PC.Widgets.AppRow)first_row;
         var row_2 = (PC.Widgets.AppRow)second_row;
 
-        string name_1 = row_1.app_info.get_display_name ();
-        string name_2 = row_2.app_info.get_display_name ();
-
-        return name_1.collate (name_2);
+        return row_1.app.name.collate (row_2.app.name);
     }
 
     private bool filter_function (Gtk.ListBoxRow row) {
         var app_row = (PC.Widgets.AppRow) row;
-        return search_entry.text.down () in app_row.app_info.get_display_name ().down ()
-            || search_entry.text.down () in app_row.app_info.get_description ().down ();
+        return search_entry.text.down () in app_row.app.name.down ()
+            || search_entry.text.down () in app_row.app.description.down ();
     }
 
     private void on_app_selected (Gtk.ListBoxRow row) {
         var app_row = (PC.Widgets.AppRow) row;
-        app_chosen (app_row.app_info);
+        app_chosen (app_row.app);
         hide ();
     }
 }

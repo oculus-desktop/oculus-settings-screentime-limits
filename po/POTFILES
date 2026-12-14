@@ -2,7 +2,11 @@ src/common/Utils.vala
 src/plug/Views/AppsView.vala
 src/plug/Views/InternetView.vala
 src/plug/Views/TimeLimitView.vala
+src/plug/Views/UsageView.vala
 src/plug/Widgets/AppChooser.vala
 src/plug/Widgets/ControlPage.vala
+src/plug/Widgets/FamilyPage.vala
+src/plug/Widgets/Requests.vala
+src/plug/Backend.vala
 src/plug/MainView.vala
 src/plug/Plug.vala

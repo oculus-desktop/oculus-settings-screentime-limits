@@ -1,10 +1,15 @@
 plug_files = files(
     'MainView.vala',
     'Plug.vala',
+    'Family.vala',
+    'Backend.vala',
     'Views/AppsView.vala',
     'Views/TimeLimitView.vala',
+    'Views/UsageView.vala',
     'Views/InternetView.vala',
     'Widgets/ControlPage.vala',
+    'Widgets/FamilyPage.vala',
+    'Widgets/Requests.vala',
     'Widgets/AppChooser.vala',
     'Widgets/AppRow.vala'
 )
@@ -26,6 +31,7 @@ shared_module(
         hdy_dep,
         flatpak_dep,
         malcontent_dep,
+        json_dep,
         polkit_dep,
         switchboard_dep,
         posix_dep

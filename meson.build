@@ -37,6 +37,7 @@ flatpak_dep = dependency('flatpak')
 malcontent_dep = dependency('malcontent-0')
 hdy_dep = dependency('libadwaita-1')
 accountsservice_dep = dependency('accountsservice')
+json_dep = dependency('json-glib-1.0')
 posix_dep = meson.get_compiler('vala').find_library('posix')
 
 subdir('data')

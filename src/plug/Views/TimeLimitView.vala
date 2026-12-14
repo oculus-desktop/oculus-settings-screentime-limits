@@ -10,18 +10,26 @@
 
 public class PC.Widgets.TimeLimitView : Gtk.Box {
     private const uint SECS_PER_DAY = 24 * 60 * 60;
+    /* What the list of daily limits offers, in minutes */
+    private const int[] MINUTES = { 15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 480 };
 
-    public weak Act.User user { get; construct; }
+    public PC.Backend backend { get; construct; }
+    public string person { get; set construct; }
 
     private Gtk.Switch enable_switch;
     private Granite.TimePicker picker_from;
     private Granite.TimePicker picker_to;
     private Granite.HeaderLabel label;
-    private Mct.Manager? malcontent = null;
     private bool loading = false;
+    private Gtk.Switch budget_switch;
+    private Gtk.DropDown budget_choice;
+    private Gtk.StringList budget_names;
+    private Gtk.Label used_label;
+    private Granite.HeaderLabel budget_label;
+    private int[] budgets = {};
 
-    public TimeLimitView (Act.User user) {
-        Object (user: user);
+    public TimeLimitView (PC.Backend backend, string person) {
+        Object (backend: backend, person: person);
     }
 
     construct {
@@ -68,9 +76,48 @@ public class PC.Widgets.TimeLimitView : Gtk.Box {
         grid.attach (enable_switch, 1, 0);
         grid.attach (duration_box, 0, 2, 2);
 
+        budget_switch = new Gtk.Switch () {
+            valign = START
+        };
+        budget_label = new Granite.HeaderLabel (_("Time per Day")) {
+            hexpand = true,
+            mnemonic_widget = budget_switch
+        };
+        budget_names = new Gtk.StringList (null);
+        budget_choice = new Gtk.DropDown (budget_names, null) {
+            halign = START,
+            margin_top = 12
+        };
+        foreach (var minutes in MINUTES) {
+            add_budget (minutes);
+        }
+        used_label = new Gtk.Label (null) {
+            xalign = 0,
+            margin_top = 6,
+            visible = false
+        };
+        used_label.add_css_class (Granite.CssClass.DIM);
+
+        var budget_grid = new Gtk.Grid () {
+            column_spacing = 12
+        };
+        budget_grid.attach (budget_label, 0, 0);
+        budget_grid.attach (budget_switch, 1, 0);
+        budget_grid.attach (budget_choice, 0, 1, 2);
+        budget_grid.attach (used_label, 0, 2, 2);
+
         orientation = VERTICAL;
         spacing = 24;
         append (grid);
+        append (budget_grid);
+
+        budget_switch.bind_property ("active", budget_choice, "sensitive", SYNC_CREATE);
+        budget_choice.selected = position_of (120);
+        budget_switch.notify["active"].connect (() => {
+            update_label ();
+            apply_limits ();
+        });
+        budget_choice.notify["selected"].connect (apply_limits);
 
         enable_switch.bind_property ("active", from_label, "sensitive", SYNC_CREATE);
         enable_switch.bind_property ("active", picker_from, "sensitive", SYNC_CREATE);
@@ -85,44 +132,60 @@ public class PC.Widgets.TimeLimitView : Gtk.Box {
         picker_from.time_changed.connect (apply_limits);
         picker_to.time_changed.connect (apply_limits);
 
-        init_malcontent.begin ();
+        notify["person"].connect (update_label);
+        backend.changed.connect (() => load_limits.begin ());
+        load_limits.begin ();
+    }
+
+    private void add_budget (int minutes) {
+        budgets += minutes;
+        budget_names.append (duration (minutes));
+    }
+
+    /* Where `minutes` is in the list, adding it if another program set it */
+    private uint position_of (int minutes) {
+        for (var i = 0; i < budgets.length; i++) {
+            if (budgets[i] == minutes) {
+                return i;
+            }
+        }
+        add_budget (minutes);
+        return budgets.length - 1;
+    }
+
+    private static string duration (int minutes) {
+        var hours = ngettext ("%d hour", "%d hours", minutes / 60).printf (minutes / 60);
+        var rest = ngettext ("%d minute", "%d minutes", minutes % 60).printf (minutes % 60);
+        if (minutes < 60) {
+            return rest;
+        }
+        return minutes % 60 == 0 ? hours : "%s %s".printf (hours, rest);
     }
 
     private void update_label () {
+        budget_label.secondary_text = budget_switch.active
+            ///TRANSLATORS: %s is the user's name
+            ? _("%s can use the computer for this long each day, not counting time it is locked or asleep:").printf (person)
+            : _("No daily time limit.");
         if (enable_switch.active) {
             ///TRANSLATORS: %s is the user's name
-            label.secondary_text = _("%s will only be able to log in during this time each day, and will be automatically logged out once this period ends:").printf (
-                user.get_real_name ()
+            label.secondary_text = _("%s can only use the computer during this time each day. The screen locks when it ends, and they are signed out 10 minutes later:").printf (
+                person
             );
         } else {
             label.secondary_text = _("Screen Time is not limited.");
         }
     }
 
-    private async void init_malcontent () {
-        try {
-            malcontent = new Mct.Manager (yield GLib.Bus.@get (GLib.BusType.SYSTEM));
-        } catch (Error e) {
-            warning ("Unable to init malcontent support: %s", e.message);
-            sensitive = false;
-            return;
-        }
-
-        malcontent.session_limits_changed.connect ((uid) => {
-            if (uid == user.uid) {
-                load_limits.begin ();
-            }
-        });
-
-        yield load_limits ();
-    }
-
     private async void load_limits () {
         try {
-            var limits = yield malcontent.get_session_limits_async (user.uid, Mct.ManagerGetValueFlags.NONE, null);
+            var limits = Mct.SessionLimits.deserialize (yield backend.get_policy ("limits"), 0);
 
             uint start, end;
             bool scheduled = limits.get_daily_schedule (out start, out end);
+
+            uint daily;
+            bool budgeted = limits.get_daily_limit (out daily);
 
             loading = true;
             enable_switch.active = scheduled && limits.is_enabled ();
@@ -130,36 +193,44 @@ public class PC.Widgets.TimeLimitView : Gtk.Box {
                 picker_from.time = time_of_day (start);
                 picker_to.time = time_of_day (end);
             }
+            budget_switch.active = budgeted && limits.is_enabled ();
+            if (budgeted && daily >= 60) {
+                budget_choice.selected = position_of ((int) daily / 60);
+            }
             loading = false;
+
+            var used = yield backend.used_today ();
+            used_label.visible = used >= 0 && limits.is_enabled ();
+            used_label.label = _("Used today: %s").printf (duration ((int) (used / 60)));
         } catch (Error e) {
             loading = false;
-            warning ("Unable to get malcontent session limits: %s", e.message);
+            warning ("Unable to get the session limits: %s", e.message);
         }
     }
 
     private void apply_limits () {
-        if (loading || malcontent == null || !Utils.get_permission ().get_allowed ()) {
+        if (loading) {
             return;
         }
 
-        var enforced = enable_switch.active;
-
         var builder = new Mct.SessionLimitsBuilder ();
         builder.set_daily_schedule (
-            enforced,
+            enable_switch.active,
             seconds_of_day (picker_from.time),
             end_seconds_of_day (picker_to.time)
         );
+        builder.set_daily_limit (budget_switch.active, budgets[budget_choice.selected] * 60);
+        var limits = builder.end ();
 
-        malcontent.set_session_limits_async.begin (
-            user.uid, builder.end (), Mct.ManagerSetValueFlags.INTERACTIVE, null, (obj, res) => {
-                try {
-                    malcontent.set_session_limits_async.end (res);
-                } catch (Error e) {
-                    warning ("Unable to set malcontent session limits: %s", e.message);
-                }
+        backend.set_policy.begin ("limits", limits.serialize (), { "LimitType", "DailySchedule", "DailyLimit" },
+                                  (obj, res) => {
+            try {
+                backend.set_policy.end (res);
+            } catch (Error e) {
+                DBusError.strip_remote_error (e);
+                backend.failed (e.message);
             }
-        );
+        });
     }
 
     private static uint seconds_of_day (GLib.DateTime dt) {
