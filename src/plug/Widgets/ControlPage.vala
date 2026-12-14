@@ -46,6 +46,31 @@ public class PC.Widgets.ControlPage : Switchboard.SettingsPage {
             with_avatar: true
         );
         this.device_name = device_name;
+
+        var view_button = add_button (_("View Screen"));
+        view_button.clicked.connect (() => {
+            view_button.sensitive = false;
+            view_screen.begin ((obj, res) => {
+                view_screen.end (res);
+                view_button.sensitive = true;
+            });
+        });
+    }
+
+    /* Opens a viewer on the other computer's screen. Its user is told while it is open. */
+    private async void view_screen () {
+        unowned var remote = (PC.RemoteBackend) backend;
+        notice.revealed = false;
+        try {
+            var service = yield PC.FamilyService.get_default ();
+            var answer = yield service.view_screen (remote.link_id, remote.user_name);
+            yield PC.RemoteScreen.open (answer, _("%s’s screen").printf (title), () => {
+                show_notice (_("Could not show the screen of %s.").printf (title), ERROR);
+            });
+        } catch (Error e) {
+            DBusError.strip_remote_error (e);
+            show_notice (e.message, ERROR);
+        }
     }
 
     construct {

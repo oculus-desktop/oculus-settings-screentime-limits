@@ -24,6 +24,8 @@ namespace PC {
         public abstract async string get_applications (string user) throws GLib.Error;
         public abstract async string get_app_usage (string user, string date) throws GLib.Error;
         public abstract async string get_device_app_usage (string link_id, string user, string date) throws GLib.Error;
+        public abstract async string view_screen (string link_id, string user) throws GLib.Error;
+        public abstract async string open_desktop (string link_id) throws GLib.Error;
         public abstract async bool can_ask () throws GLib.Error;
         public abstract async string get_time_status (string user) throws GLib.Error;
         public abstract async void ask_website (string host) throws GLib.Error;

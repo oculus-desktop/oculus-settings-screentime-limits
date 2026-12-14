@@ -10,3 +10,4 @@ src/plug/Widgets/Requests.vala
 src/plug/Backend.vala
 src/plug/MainView.vala
 src/plug/Plug.vala
+src/plug/RemoteScreen.vala

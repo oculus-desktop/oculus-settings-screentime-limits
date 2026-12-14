@@ -2,6 +2,7 @@ plug_files = files(
     'MainView.vala',
     'Plug.vala',
     'Family.vala',
+    'RemoteScreen.vala',
     'Backend.vala',
     'Views/AppsView.vala',
     'Views/TimeLimitView.vala',

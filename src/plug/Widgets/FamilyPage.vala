@@ -192,6 +192,19 @@ public class PC.Widgets.FamilyPage : Switchboard.SettingsPage {
         parent_rows += row;
     }
 
+    /* A desktop of the parent's own on that computer; nobody there sees it */
+    private async void open_desktop (string link_id, string device_name) {
+        try {
+            var answer = yield service.open_desktop (link_id);
+            yield PC.RemoteScreen.open (answer, _("Your desktop on %s").printf (device_name), () => {
+                error_label.label = _("Could not show the desktop on %s.").printf (device_name);
+                error_label.visible = true;
+            });
+        } catch (Error e) {
+            show_error (e);
+        }
+    }
+
     private void add_device_row (Json.Object device) {
         var id = device.get_string_member ("id");
         var name = device.get_string_member ("device-name");
@@ -201,6 +214,17 @@ public class PC.Widgets.FamilyPage : Switchboard.SettingsPage {
             subtitle = Markup.escape_text (_("Sign in with: ssh %s@%s").printf (account, name)),
             subtitle_selectable = true
         };
+
+        var desktop = remove_button (_("Open Desktop"));
+        desktop.clicked.connect (() => {
+            error_label.visible = false;
+            desktop.sensitive = false;
+            open_desktop.begin (id, name, (obj, res) => {
+                open_desktop.end (res);
+                desktop.sensitive = true;
+            });
+        });
+        row.add_suffix (desktop);
 
         var check = remove_button (_("Check"));
         check.clicked.connect (() => {
