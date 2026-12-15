@@ -33,6 +33,9 @@ public abstract class PC.Backend : Object {
     /* One day of the apps the account used, as oculus-familyd gives it ("" is today) */
     public abstract async string get_app_usage (string date) throws Error;
 
+    /* One day of the videos, websites and files of a supervised account, as oculus-familyd gives it ("" is today) */
+    public abstract async string get_activity (string date) throws Error;
+
     /* Has the block lists downloaded and compiled after a change to the web filter */
     public virtual async void update_lists () throws Error {}
 
@@ -166,6 +169,10 @@ public class PC.LocalBackend : Backend {
     }
 
     public override async Variant get_policy (string kind) throws Error {
+        // Only a parent on another computer decides what is recorded
+        if (kind == "activity") {
+            throw new IOError.NOT_SUPPORTED (_("Only the parent can change this, from their own computer."));
+        }
         // Weekend hours are the family service's own, not malcontent's
         if (kind == "week") {
             var service = yield FamilyService.get_default ();
@@ -229,6 +236,14 @@ public class PC.LocalBackend : Backend {
         }
         var service = yield FamilyService.get_default ();
         return yield service.get_app_usage (user.user_name, date);
+    }
+
+    public override async string get_activity (string date) throws Error {
+        if (!FamilyService.is_installed ()) {
+            throw new IOError.NOT_SUPPORTED (_("Nothing records it on this computer."));
+        }
+        var service = yield FamilyService.get_default ();
+        return yield service.get_activity (user.user_name, date);
     }
 
     /* Has the lists downloaded and compiled for this account. It refuses while another update is running. */
@@ -453,6 +468,11 @@ public class PC.RemoteBackend : Backend {
     public override async string get_app_usage (string date) throws Error {
         var service = yield FamilyService.get_default ();
         return yield service.get_device_app_usage (link_id, user_name, date);
+    }
+
+    public override async string get_activity (string date) throws Error {
+        var service = yield FamilyService.get_default ();
+        return yield service.get_device_activity (link_id, user_name, date);
     }
 
     public override DateTime? lists_updated () {

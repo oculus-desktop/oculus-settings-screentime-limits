@@ -3,7 +3,8 @@
  * SPDX-FileCopyrightText: 2026 Oculus Desktop Project
  */
 
-/* What an account used on one day: how long in each app, and when */
+/* What an account used on one day: how long in each app, and when; for a supervised one also what was watched,
+ * visited and opened */
 public class PC.Widgets.UsageView : Gtk.Box {
     /* Shorter looks at something are left out of the timeline */
     private const int64 SHORTEST = 60;
@@ -24,6 +25,11 @@ public class PC.Widgets.UsageView : Gtk.Box {
     private Gtk.ListBox apps_list;
     private Gtk.ListBox timeline_list;
     private Gtk.Box content;
+    private Gtk.Box activity_box;
+    private Adw.PreferencesGroup record_group;
+    private Adw.SwitchRow record_row;
+    private Gtk.Label activity_message;
+    private Gtk.ListBox activity_list;
     private bool loading = false;
     private bool filling = false;
 
@@ -33,7 +39,7 @@ public class PC.Widgets.UsageView : Gtk.Box {
 
     construct {
         var header = new Granite.HeaderLabel (_("App Usage")) {
-            secondary_text = _("How long each app was in front. Websites, commands run in Terminal and apps in the background aren't listed. Kept for four weeks."),
+            secondary_text = _("How long each app was in front. Commands run in Terminal and apps in the background aren't listed. Kept for four weeks."),
             hexpand = true
         };
 
@@ -62,12 +68,43 @@ public class PC.Widgets.UsageView : Gtk.Box {
         content.append (new Granite.HeaderLabel (_("Timeline")) { margin_top = 18 });
         content.append (timeline_list);
 
+        record_row = new Adw.SwitchRow () {
+            title = _("Record Activity History"),
+            subtitle = _("The videos, websites and files of this account. Only you can turn this off.")
+        };
+        record_row.notify["active"].connect (() => {
+            if (!filling) {
+                set_record.begin (record_row.active);
+            }
+        });
+        record_group = new Adw.PreferencesGroup ();
+        record_group.add (record_row);
+
+        activity_message = new Gtk.Label (null) {
+            wrap = true,
+            xalign = 0
+        };
+        activity_message.add_css_class (Granite.CssClass.DIM);
+        activity_list = new_list ();
+
+        activity_box = new Gtk.Box (VERTICAL, 12) {
+            margin_top = 18,
+            visible = false
+        };
+        activity_box.append (new Granite.HeaderLabel (_("Videos, Websites and Files")) {
+            secondary_text = _("As the apps on that account reported them. Files are listed by name.")
+        });
+        activity_box.append (record_group);
+        activity_box.append (activity_message);
+        activity_box.append (activity_list);
+
         orientation = VERTICAL;
         spacing = 12;
         append (header);
         append (day_choice);
         append (message);
         append (content);
+        append (activity_box);
 
         // Whenever it is looked at again, more has been used
         map.connect (() => load.begin ());
@@ -161,13 +198,108 @@ public class PC.Widgets.UsageView : Gtk.Box {
 
             fill_days (usage);
             fill (usage, apps);
+            yield load_activity (wanted);
         } catch (Error e) {
             DBusError.strip_remote_error (e);
             content.visible = false;
+            activity_box.visible = false;
             message.label = _("What was used can't be read: %s").printf (e.message);
             message.visible = true;
         }
         loading = false;
+    }
+
+    private async void load_activity (string date) {
+        try {
+            var parser = new Json.Parser ();
+            parser.load_from_data (yield backend.get_activity (date));
+            var activity = parser.get_root ().get_object ();
+
+            // Only a parent on another computer has the say, and only where that computer knows of it
+            var remote = backend is PC.RemoteBackend;
+            if (remote) {
+                var policy = yield backend.get_policy ("activity");
+                var record = policy.lookup_value ("record", VariantType.BOOLEAN);
+                filling = true;
+                record_row.active = record == null || record.get_boolean ();
+                filling = false;
+                record_row.sensitive = backend.can_edit;
+            }
+            record_group.visible = remote;
+            fill_activity (activity.get_array_member ("events"));
+            // On this computer, accounts nobody supervises have nothing here
+            activity_box.visible = remote || activity.get_array_member ("events").get_length () > 0;
+        } catch (Error e) {
+            debug ("No activity history: %s", e.message);
+            activity_box.visible = false;
+        }
+    }
+
+    private async void set_record (bool record) {
+        var values = new VariantBuilder (VariantType.VARDICT);
+        values.add ("{sv}", "record", new Variant.boolean (record));
+        string[] keys = { "record" };
+        try {
+            yield backend.set_policy ("activity", values.end (), (owned) keys);
+        } catch (Error e) {
+            DBusError.strip_remote_error (e);
+            activity_message.label = _("The setting could not be changed: %s").printf (e.message);
+            activity_message.visible = true;
+            filling = true;
+            record_row.active = !record;
+            filling = false;
+        }
+    }
+
+    private void fill_activity (Json.Array events) {
+        activity_list.remove_all ();
+
+        var clock = new GLib.Settings ("org.gnome.desktop.interface").get_string ("clock-format");
+        var format = Granite.DateTime.get_default_time_format (clock == "12h", false);
+        foreach (var element in events.get_elements ()) {
+            var event = element.get_object ();
+            // All of it is what programs on that account said: shown as plain text, and only web addresses open
+            var url = event.get_string_member ("url");
+            var title = event.get_string_member ("title");
+            var app = event.get_string_member ("app-name");
+            if (app == "") {
+                app = event.get_string_member ("app");
+            }
+            var when = new DateTime.from_unix_local (event.get_int_member ("time")).format (format);
+            var details = "%s · %s".printf (when, app);
+            var web = url.has_prefix ("https://") || url.has_prefix ("http://");
+            if (web) {
+                details += "\n" + url;
+            }
+
+            var row = new Adw.ActionRow () {
+                use_markup = false,
+                title = title != "" ? title : url,
+                subtitle = details,
+                title_lines = 1,
+                subtitle_lines = 2
+            };
+            row.add_prefix (new Gtk.Image.from_icon_name (
+                event.get_string_member ("kind") == "video" ? "video-x-generic"
+                : (event.get_string_member ("kind") == "file" ? "text-x-generic" : "web-browser-symbolic")
+            ) { pixel_size = 24 });
+            if (web) {
+                var open = new Gtk.Button.from_icon_name ("adw-external-link-symbolic") {
+                    valign = CENTER,
+                    tooltip_text = _("Open in your browser")
+                };
+                open.add_css_class ("flat");
+                open.clicked.connect (() => {
+                    new Gtk.UriLauncher (url).launch.begin ((Gtk.Window) get_root (), null);
+                });
+                row.add_suffix (open);
+            }
+            activity_list.append (row);
+        }
+
+        activity_list.visible = events.get_length () > 0;
+        activity_message.label = _("Nothing was recorded on this day.");
+        activity_message.visible = !activity_list.visible;
     }
 
     private void fill_days (Json.Object usage) {
