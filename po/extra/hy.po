@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: extra\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-03-01 16:22+0000\n"
-"PO-Revision-Date: 2026-12-01 19:05+0000\n"
+"PO-Revision-Date: 2026-12-17 15:05+0000\n"
 "Last-Translator: Davit Yedigaryan <davit.yedigaryan.1993@gmail.com>\n"
 "Language-Team: Armenian <https://l10n.elementaryos.org/projects/settings/"
 "parental-controls-plug-extra/hy/>\n"
@@ -89,7 +89,7 @@ msgstr "Վերանվանվել է «Էկրանի ժամանակ և սահման�
 
 #: data/screentime-limits.metainfo.xml.in:92
 msgid "Show your own account"
-msgstr "Ապահովվել է Ձեր սեփական հաշվի ցուցադրումը"
+msgstr "Ապահովվել է Ձեր անձնական հաշվի ցուցադրումը"
 
 #: data/screentime-limits.metainfo.xml.in:93
 msgid "Redesign the app chooser"
