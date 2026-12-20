@@ -220,6 +220,13 @@ public class PC.Widgets.AppsBox : Gtk.Grid {
         }
     }
 
+    /* Whether the blocked list names `key` */
+    private static bool is_listed (Variant policy, string key) {
+        var filter = policy.lookup_value ("AppFilter", new VariantType ("(bas)"));
+        return filter != null && !filter.get_child_value (0).get_boolean ()
+               && key in filter.get_child_value (1).get_strv ();
+    }
+
     private async void load_existing () {
         try {
             apps = yield backend.get_apps ();
@@ -244,7 +251,10 @@ public class PC.Widgets.AppsBox : Gtk.Grid {
             remove_rows ();
             clear_button.sensitive = false;
             foreach (unowned var app in apps.data) {
-                if (app.app_ref != "" ? !filter.is_flatpak_ref_allowed (app.app_ref) : !filter.is_path_allowed (app.path)) {
+                // malcontent answers only about Flatpaks and programs: an Android app is looked up in the list itself
+                if (app.app_ref.has_prefix ("android/") ? is_listed (policy, app.app_ref)
+                    : app.app_ref != "" ? !filter.is_flatpak_ref_allowed (app.app_ref)
+                                        : !filter.is_path_allowed (app.path)) {
                     add_row (app);
                 }
             }
