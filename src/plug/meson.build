@@ -8,6 +8,7 @@ plug_files = files(
     'Views/TimeLimitView.vala',
     'Views/UsageView.vala',
     'Views/InternetView.vala',
+    'Views/AiView.vala',
     'Widgets/ControlPage.vala',
     'Widgets/FamilyPage.vala',
     'Widgets/Requests.vala',

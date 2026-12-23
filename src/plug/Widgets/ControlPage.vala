@@ -84,6 +84,12 @@ public class PC.Widgets.ControlPage : Switchboard.SettingsPage {
         stack.add_titled (internet_box, "internet", _("Internet"));
         stack.add_titled (apps_box, "apps", _("Applications"));
         stack.add_titled (new UsageView (backend), "usage", _("Activity"));
+        // The lock is Family's, on the computer being supervised: an account here has no parent's AI settings
+        if (user == null) {
+            var ai_box = new AiBox (backend);
+            stack.add_titled (ai_box, "ai", _("AI"));
+            backend.bind_property ("can-edit", ai_box, "sensitive", SYNC_CREATE);
+        }
 
         var switcher = new Gtk.StackSwitcher () {
             halign = CENTER,

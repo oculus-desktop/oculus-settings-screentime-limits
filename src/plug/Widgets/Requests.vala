@@ -126,6 +126,22 @@ public class PC.Widgets.Requests : Gtk.Box {
             case "website":
                 what = _("Visit %s").printf (request.get_string_member ("detail"));
                 break;
+            case "ai":
+                switch (request.get_string_member ("detail")) {
+                    case "ask":
+                        what = _("Use AI chat and Ask");
+                        break;
+                    case "creative":
+                        what = _("Use the creative AI apps");
+                        break;
+                    case "agents":
+                        what = _("Use AI agents");
+                        break;
+                    default:
+                        what = _("Download AI models");
+                        break;
+                }
+                break;
             case "app":
                 what = _("Use %s").printf (request.get_string_member ("message"));
                 break;
