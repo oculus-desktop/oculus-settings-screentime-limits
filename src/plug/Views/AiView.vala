@@ -8,7 +8,7 @@
  */
 
 public class PC.Widgets.AiBox : Gtk.Box {
-    private const string[] FEATURES = { "ask", "creative", "agents", "downloads", "cloud" };
+    private const string[] FEATURES = { "ask", "creative", "agents", "downloads", "cloud", "agent-installs" };
 
     public PC.Backend backend { get; construct; }
 
@@ -36,6 +36,7 @@ public class PC.Widgets.AiBox : Gtk.Box {
         add_row (grid, 2, "agents", _("Agents"), _("The agent launcher and what it can run."));
         add_row (grid, 3, "downloads", _("Downloading models"), _("Models are large; each download needs approval."));
         add_row (grid, 4, "cloud", _("AI providers on the internet"), _("Claude, Gemini, GPT and Grok. What is asked is sent to the provider, and the person must agree each time."));
+        add_row (grid, 5, "agent-installs", _("Installing coding agents"), _("Claude Code, Codex and others are programs from outside Oculus Desktop; each install needs approval."));
         append (grid);
 
         backend.changed.connect (() => refresh.begin ());
