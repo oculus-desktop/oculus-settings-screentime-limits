@@ -1,0 +1,386 @@
+/* The pages of one account, over policies kept in memory */
+
+Variant limits (bool enforced, uint start, uint end, bool budgeted, uint daily) {
+    var builder = new Mct.SessionLimitsBuilder ();
+    builder.set_daily_schedule (enforced, start, end);
+    builder.set_daily_limit (budgeted, daily);
+    return builder.end ().serialize ();
+}
+
+Mct.SessionLimits read_limits (Variant value) {
+    try {
+        return Mct.SessionLimits.deserialize (value, 0);
+    } catch (Error e) {
+        error (e.message);
+    }
+}
+
+/* Switches in the order they are on the page: weekends, daily schedule, time per day */
+void test_time_limits () {
+    var backend = new FakeBackend ();
+    backend.policies["limits"] = limits (true, 8 * 3600, 20 * 3600, true, 90 * 60);
+    backend.used = 45 * 60;
+    var view = new PC.Widgets.TimeLimitView (backend, "Kim");
+    wait_for (() => has_text (view, "Used today: 45 minutes"));
+
+    var switches = find_all (view, typeof (Gtk.Switch));
+    var weekend = (Gtk.Switch) switches[0];
+    var schedule = (Gtk.Switch) switches[1];
+    var budget = (Gtk.Switch) switches[2];
+    var pickers = find_all (view, typeof (Granite.TimePicker));
+    var from = (Granite.TimePicker) pickers[0];
+    var to = (Granite.TimePicker) pickers[1];
+    var choice = (Gtk.DropDown) find_all (view, typeof (Gtk.DropDown))[0];
+
+    assert (schedule.active && budget.active && !weekend.active);
+    assert (from.time.get_hour () == 8 && to.time.get_hour () == 20);
+    assert (((Gtk.StringObject) choice.selected_item).string == "1 hour 30 minutes");
+    assert (has_text (view, "Kim can only use the computer during this time"));
+    // Reading it must not write it back
+    settle ();
+    assert (backend.writes.length == 0);
+    // Nothing keeps weekend hours here, so they are not offered
+    assert (!weekend.get_parent ().visible);
+
+    schedule.active = false;
+    wait_for (() => backend.writes.length == 1);
+    assert (backend.writes[0] == "limits");
+    assert (has_text (view, "Screen Time is not limited."));
+    var written = read_limits (backend.policies["limits"]);
+    uint start, end, daily;
+    assert (!written.get_daily_schedule (out start, out end));
+    assert (written.get_daily_limit (out daily) && daily == 90 * 60);
+
+    budget.active = false;
+    wait_for (() => backend.writes.length == 2);
+    assert (has_text (view, "No daily time limit."));
+}
+
+void test_weekend_hours () {
+    var backend = new FakeBackend ();
+    backend.policies["limits"] = limits (true, 9 * 3600, 18 * 3600, false, 0);
+    backend.policies["week"] = dict ("@a{sv} {}");
+    var view = new PC.Widgets.TimeLimitView (backend, "Kim");
+    var weekend = (Gtk.Switch) find_all (view, typeof (Gtk.Switch))[0];
+    wait_for (() => weekend.get_parent ().visible);
+    settle ();
+
+    weekend.active = true;
+    wait_for (() => "week" in backend.writes);
+    settle ();
+    // With weekends apart the family service writes today's hours, so malcontent's are left alone
+    assert (!("limits" in backend.writes));
+    var week = backend.policies["week"];
+    bool scheduled = false;
+    assert (week.lookup ("Scheduled", "b", out scheduled) && scheduled);
+    uint start, end, daily;
+    week.lookup_value ("Weekend", new VariantType ("(uuu)")).get ("(uuu)", out start, out end, out daily);
+    assert (start == 9 * 3600 && end == 18 * 3600);
+
+    weekend.active = false;
+    wait_for (() => "limits" in backend.writes);
+    assert (backend.policies["week"].n_children () == 0);
+}
+
+void test_weekend_hours_shown () {
+    var backend = new FakeBackend ();
+    backend.policies["limits"] = limits (true, 0, 3600, false, 0);
+    backend.policies["week"] = dict ("{'Scheduled': <true>, 'Budgeted': <true>, "
+        + "'Weekdays': <(uint32 25200, uint32 68400, uint32 3600)>, "
+        + "'Weekend': <(uint32 36000, uint32 79200, uint32 14400)>}");
+    var view = new PC.Widgets.TimeLimitView (backend, "Kim");
+    var switches = find_all (view, typeof (Gtk.Switch));
+    wait_for (() => ((Gtk.Switch) switches[0]).active);
+    var pickers = find_all (view, typeof (Granite.TimePicker));
+    assert (((Granite.TimePicker) pickers[0]).time.get_hour () == 7);
+    assert (((Granite.TimePicker) pickers[1]).time.get_hour () == 19);
+    assert (((Granite.TimePicker) pickers[2]).time.get_hour () == 10);
+    assert (((Granite.TimePicker) pickers[3]).time.get_hour () == 22);
+    var choices = find_all (view, typeof (Gtk.DropDown));
+    assert (((Gtk.StringObject) ((Gtk.DropDown) choices[0]).selected_item).string == "1 hour");
+    assert (((Gtk.StringObject) ((Gtk.DropDown) choices[1]).selected_item).string == "4 hours");
+}
+
+void test_refused_limits () {
+    var backend = new FakeBackend ();
+    backend.policies["limits"] = limits (false, 0, 3600, false, 0);
+    var view = new PC.Widgets.TimeLimitView (backend, "Kim");
+    settle ();
+    backend.refuse = "Not allowed";
+    ((Gtk.Switch) find_all (view, typeof (Gtk.Switch))[1]).active = true;
+    wait_for (() => backend.errors.length == 1);
+    assert (backend.errors[0] == "Not allowed");
+}
+
+void test_ai () {
+    var backend = new FakeBackend ();
+    backend.policies["ai"] = dict ("{'allowed': <['creative', 'cloud']>}");
+    var box = new PC.Widgets.AiBox (backend);
+    var switches = find_all (box, typeof (Gtk.Switch));
+    assert (switches.length == 6);
+    wait_for (() => ((Gtk.Switch) switches[1]).active);
+    assert (!((Gtk.Switch) switches[0]).active);
+    assert (((Gtk.Switch) switches[4]).active);
+    assert (backend.writes.length == 0);
+
+    ((Gtk.Switch) switches[0]).active = true;
+    wait_for (() => backend.writes.length == 1);
+    var allowed = backend.policies["ai"].lookup_value ("allowed", new VariantType ("as")).dup_strv ();
+    assert (string.joinv (",", allowed) == "ask,creative,cloud");
+
+    // A refused change goes back to what is in force
+    backend.refuse = "No";
+    ((Gtk.Switch) switches[2]).active = true;
+    wait_for (() => backend.errors.length == 1 && !((Gtk.Switch) switches[2]).active);
+}
+
+Variant web_filter (Mct.WebFilterType type, string[] blocked = {}) {
+    var builder = new Mct.WebFilterBuilder ();
+    builder.set_filter_type (type);
+    foreach (unowned var host in blocked) {
+        builder.add_custom_block_list_entry (host);
+    }
+    return builder.end ().serialize ();
+}
+
+string[] custom (FakeBackend backend, string key) {
+    var value = backend.policies["web"].lookup_value (key, null);
+    if (value == null) {
+        return {};
+    }
+    if (value.get_type_string () == "(bas)") {
+        value = value.get_child_value (1);
+    }
+    return value.dup_strv ();
+}
+
+void add_website (Adw.EntryRow entry, string text) {
+    entry.text = text;
+    entry.apply ();
+}
+
+void test_websites () {
+    var backend = new FakeBackend ();
+    backend.policies["web"] = web_filter (Mct.WebFilterType.NONE);
+    var box = new PC.Widgets.InternetBox (backend);
+    var filtering = (Adw.SwitchRow) find_row (box, "Filter Websites");
+    var safe = (Adw.SwitchRow) find_row (box, "Safe Search");
+    // The policy is read first
+    settle ();
+    assert (filtering.sensitive && !filtering.active);
+
+    filtering.active = true;
+    wait_for (() => backend.list_updates == 1);
+    // Turning it on the first time also turns on safe search
+    assert (safe.active);
+    bool forced = false;
+    assert (backend.policies["web"].lookup ("ForceSafeSearch", "b", out forced) && forced);
+
+    var block = (Adw.EntryRow) find_row (box, "Website to block");
+    add_website (block, "  HTTPS://www.Bad.Example/page?x=1 ");
+    wait_for (() => backend.list_updates == 2);
+    assert (block.text == "");
+    assert (string.joinv (",", custom (backend, "CustomBlockList")) == "bad.example");
+
+    // Not a site: marked, and nothing written
+    add_website (block, "nonsense");
+    settle ();
+    assert (block.has_css_class (Granite.STYLE_CLASS_ERROR));
+    assert (backend.list_updates == 2);
+
+    // Allowing a site takes it off the blocked list, with and without "www."
+    add_website ((Adw.EntryRow) find_row (box, "Website to allow"), "bad.example");
+    wait_for (() => backend.list_updates == 3);
+    assert (custom (backend, "CustomBlockList").length == 0);
+    assert (string.joinv (",", custom (backend, "CustomAllowList")) == "bad.example,www.bad.example");
+    // Shown once, under the domain
+    assert (find_row (box, "bad.example") != null);
+    assert (find_row (box, "www.bad.example") == null);
+
+    var remove = (Gtk.Button) find_all (find_row (box, "bad.example"), typeof (Gtk.Button))[0];
+    remove.clicked ();
+    wait_for (() => backend.list_updates == 4);
+    assert (custom (backend, "CustomAllowList").length == 0);
+    assert (find_row (box, "bad.example") == null);
+}
+
+void test_websites_failure () {
+    var backend = new FakeBackend ();
+    backend.policies["web"] = web_filter (Mct.WebFilterType.BLOCKLIST, { "one.example" });
+    var box = new PC.Widgets.InternetBox (backend);
+    wait_for (() => find_row (box, "one.example") != null);
+    backend.refuse = "Administrator said no";
+    ((Adw.SwitchRow) find_row (box, "Safe Search")).active = true;
+    wait_for (() => has_text (box, "Could not apply the changes: Administrator said no"));
+}
+
+void test_websites_unavailable () {
+    var box = new PC.Widgets.InternetBox (new FakeBackend ());
+    var filtering = (Adw.SwitchRow) find_row (box, "Filter Websites");
+    // The page warns that there is no filter to read
+    wait_for (() => has_text (box, "Website blocking is not available."));
+    assert (!filtering.sensitive);
+}
+
+PC.AppEntry app (string name, string app_ref, string path) {
+    return new PC.AppEntry () {
+        id = name + ".desktop", name = name, description = "The %s program".printf (name),
+        icon = new ThemedIcon ("application-default-icon"), app_ref = app_ref, path = path
+    };
+}
+
+string[] blocked_apps (FakeBackend backend) {
+    var filter = backend.policies["apps"].lookup_value ("AppFilter", new VariantType ("(bas)"));
+    return filter.get_child_value (1).dup_strv ();
+}
+
+int shown_rows (Gtk.Widget root) {
+    return find_all (root, typeof (PC.Widgets.AppRow)).length;
+}
+
+void test_blocked_apps () {
+    var backend = new FakeBackend ();
+    backend.apps.add (app ("Zeta", "", "/usr/bin/zeta"));
+    backend.apps.add (app ("Game", "app/org.example.Game/x86_64/stable", ""));
+    backend.apps.add (app ("Phone", "android/com.example.phone", ""));
+    backend.policies["apps"] = dict ("{'AppFilter': <(false, ['/usr/bin/zeta', 'android/com.example.phone', "
+        + "'/usr/bin/elsewhere'])>}");
+    var box = new PC.Widgets.AppsBox (backend);
+    wait_for (() => shown_rows (box) == 2);
+
+    // Unblocking one keeps the others, and what was blocked by other means
+    var rows = find_all (box, typeof (PC.Widgets.AppRow));
+    assert (((PC.Widgets.AppRow) rows[0]).app.name == "Zeta");
+    ((Gtk.Button) find_all (rows[0], typeof (Gtk.Button))[0]).clicked ();
+    wait_for (() => backend.writes.length == 1);
+    assert (string.joinv (",", blocked_apps (backend)) == "/usr/bin/elsewhere,android/com.example.phone");
+    assert (shown_rows (box) == 1);
+
+    // Clear All
+    // Kept in a variable: the loop only borrows what is in it
+    var all = find_all (box, typeof (Gtk.Button));
+    foreach (unowned var button in all.data) {
+        if (button.tooltip_text == "Clear All") {
+            assert (button.sensitive);
+            ((Gtk.Button) button).clicked ();
+        }
+    }
+    wait_for (() => backend.writes.length == 2);
+    assert (string.joinv (",", blocked_apps (backend)) == "/usr/bin/elsewhere");
+    assert (shown_rows (box) == 0);
+}
+
+void test_age_rating () {
+    var backend = new FakeBackend ();
+    backend.policies["apps"] = dict ("@a{sv} {}");
+    var box = new PC.Widgets.AppsBox (backend);
+    settle ();
+    var age = (Gtk.DropDown) find_all (box, typeof (Gtk.DropDown))[0];
+    assert (age.selected == 0);
+    age.selected = 2;
+    wait_for (() => backend.writes.length == 1);
+    var oars = backend.policies["apps"].lookup_value ("OarsFilter", new VariantType ("(sa{ss})"));
+    assert (oars.get_child_value (0).get_string () == "oars-1.1");
+    assert (oars.get_child_value (1).n_children () > 0);
+
+    // The same filter read back shows the same age
+    var again = new PC.Widgets.AppsBox (backend);
+    var shown = (Gtk.DropDown) find_all (again, typeof (Gtk.DropDown))[0];
+    wait_for (() => shown.selected == 2);
+
+    age.selected = 0;
+    wait_for (() => backend.writes.length >= 2);
+    assert (backend.policies["apps"].lookup_value ("OarsFilter", null) == null);
+}
+
+void test_chooser () {
+    var apps = new GenericArray<PC.AppEntry> ();
+    apps.add (app ("Writer", "", "/usr/bin/writer"));
+    apps.add (app ("Chess", "", "/usr/bin/chess"));
+    var chooser = new PC.Widgets.AppChooser (apps);
+    var list = (Gtk.ListBox) find_all (chooser, typeof (Gtk.ListBox))[0];
+    // Sorted by name
+    assert (((PC.Widgets.AppRow) list.get_row_at_index (0)).app.name == "Chess");
+
+    var search = (Gtk.SearchEntry) find_all (chooser, typeof (Gtk.SearchEntry))[0];
+    chooser.present ();
+    search.text = "writ";
+    wait_for (() => list.get_row_at_index (0).get_child_visible () == false);
+    assert (list.get_row_at_index (1).get_child_visible ());
+
+    PC.AppEntry? chosen = null;
+    chooser.app_chosen.connect ((entry) => chosen = entry);
+    list.row_activated (list.get_row_at_index (1));
+    assert (chosen.name == "Writer");
+    assert (!chooser.visible);
+    chooser.destroy ();
+}
+
+void test_usage () {
+    var backend = new FakeBackend ();
+    var now = new DateTime.now_local ();
+    var yesterday = now.add_days (-1).format ("%F");
+    var start = now.to_unix () - 3600;
+    backend.usage = """{ "date": "%s", "days": ["%s"],
+        "apps": [ {"id": "game.desktop", "name": "Game", "icon": "", "seconds": 5400},
+                  {"id": "", "name": "", "icon": "", "seconds": 90},
+                  {"id": "?", "name": "", "icon": "", "seconds": 30} ],
+        "timeline": [ {"id": "game.desktop", "start": %s, "seconds": 600},
+                      {"id": "?", "start": %s, "seconds": 20},
+                      {"id": "game.desktop", "start": %s, "seconds": 600} ] }""".printf (
+        now.format ("%F"), yesterday, start.to_string (), (start + 600).to_string (), (start + 620).to_string ());
+    var view = new PC.Widgets.UsageView (backend);
+    var window = new Gtk.Window () { child = view };
+    window.present ();
+    wait_for (() => has_text (view, "1 hour 30 minutes"));
+    assert (has_text (view, "Desktop"));
+    assert (has_text (view, "Not reported"));
+    assert (has_text (view, "Under a minute"));
+    var bars = find_all (view, typeof (Gtk.ProgressBar));
+    assert (((Gtk.ProgressBar) bars[0]).fraction == 1.0);
+    assert (((Gtk.ProgressBar) bars[1]).fraction < 0.02);
+    // The glance in between is left out, which joins the two stretches of the game into one
+    var lists = find_all (view, typeof (Gtk.ListBox));
+    assert (((Gtk.ListBox) lists[1]).get_row_at_index (0) != null);
+    assert (((Gtk.ListBox) lists[1]).get_row_at_index (1) == null);
+    // An account nobody supervises has no activity to show
+    settle ();
+    assert (!find_label (view, "Nothing was recorded on this day.").get_mapped ());
+
+    var days = (Gtk.DropDown) find_all (view, typeof (Gtk.DropDown))[0];
+    assert (((Gtk.StringObject) days.model.get_item (0)).string == "Today");
+    assert (((Gtk.StringObject) days.model.get_item (1)).string == "Yesterday");
+    days.selected = 1;
+    wait_for (() => yesterday in backend.usage_asked);
+    window.destroy ();
+}
+
+void test_usage_unreadable () {
+    var view = new PC.Widgets.UsageView (new FakeBackend ());
+    var window = new Gtk.Window () { child = view };
+    window.present ();
+    wait_for (() => has_text (view, "What was used can't be read: Nothing records it on this computer."));
+    window.destroy ();
+}
+
+public int main (string[] args) {
+    var skip = start (ref args);
+    if (skip != 0) {
+        return skip;
+    }
+    // Refusals and missing policies are reported with warnings, which are what is being provoked
+    Test.add_func ("/time/limits", test_time_limits);
+    Test.add_func ("/time/weekend", test_weekend_hours);
+    Test.add_func ("/time/weekend-shown", test_weekend_hours_shown);
+    Test.add_func ("/time/refused", test_refused_limits);
+    Test.add_func ("/ai/switches", test_ai);
+    Test.add_func ("/web/sites", test_websites);
+    Test.add_func ("/web/failure", test_websites_failure);
+    Test.add_func ("/web/unavailable", test_websites_unavailable);
+    Test.add_func ("/apps/blocked", test_blocked_apps);
+    Test.add_func ("/apps/age", test_age_rating);
+    Test.add_func ("/apps/chooser", test_chooser);
+    Test.add_func ("/usage/day", test_usage);
+    Test.add_func ("/usage/unreadable", test_usage_unreadable);
+    return Test.run ();
+}

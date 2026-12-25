@@ -43,6 +43,7 @@ posix_dep = meson.get_compiler('vala').find_library('posix')
 
 subdir('data')
 subdir('src')
+subdir('tests')
 subdir('po')
 
 gnome.post_install(

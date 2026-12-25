@@ -1,0 +1,277 @@
+/* Policy merging, one write at a time, and a linked computer's account read and written through a fake
+ * oculus-familyd */
+
+FakeFamily family;
+
+string device_json (bool offline, string extra = "") {
+    var builder = new Json.Builder ();
+    builder.begin_object ();
+    builder.set_member_name ("full-name").add_string_value ("Kim Child");
+    builder.set_member_name ("offline").add_boolean_value (offline);
+    builder.set_member_name ("fetched").add_int_value (new DateTime.now_utc ().to_unix ());
+    builder.set_member_name ("limits").add_string_value ("{'LimitType': <uint32 1>, 'Keep': <'yes'>}");
+    builder.set_member_name ("limits-revision").add_string_value ("r1");
+    builder.set_member_name ("lists-updated").add_int_value (extra == "" ? 0 : 1000);
+    builder.set_member_name ("used-today").add_int_value (3600);
+    builder.set_member_name ("applications").begin_array ();
+    builder.begin_object ();
+    builder.set_member_name ("id").add_string_value ("org.example.Game.desktop");
+    builder.set_member_name ("name").add_string_value ("Game");
+    builder.set_member_name ("description").add_string_value ("A game");
+    builder.set_member_name ("icon").add_string_value ("");
+    builder.set_member_name ("ref").add_string_value ("app/org.example.Game/x86_64/stable");
+    builder.set_member_name ("path").add_string_value ("");
+    builder.end_object ();
+    builder.end_array ();
+    builder.end_object ();
+    return Json.to_string (builder.get_root (), false);
+}
+
+PC.RemoteBackend loaded_backend () {
+    var backend = new PC.RemoteBackend ("link-1", "kim");
+    var done = false;
+    backend.load.begin (() => done = true);
+    wait_for (() => done);
+    return backend;
+}
+
+void test_merge () {
+    var old = dict ("{'A': <1>, 'B': <2>, 'C': <3>}");
+    var values = dict ("{'A': <10>, 'D': <40>, 'B': <20>}");
+    // A is replaced, C is not named and stays, B is named and has a new value, D is not named and is ignored
+    var merged = PC.Backend.merge (old, values, { "A", "B" });
+    int32 number = 0;
+    assert (merged.lookup ("A", "i", out number) && number == 10);
+    assert (merged.lookup ("B", "i", out number) && number == 20);
+    assert (merged.lookup ("C", "i", out number) && number == 3);
+    assert (!merged.lookup ("D", "i", out number));
+    // A named key with no new value is removed
+    var removed = PC.Backend.merge (old, dict ("@a{sv} {}"), { "B" });
+    assert (removed.n_children () == 2);
+    assert (!removed.lookup ("B", "i", out number));
+}
+
+class SlowBackend : FakeBackend {
+    public int active = 0;
+    public int most = 0;
+
+    protected override async void write_policy (string kind, Variant values, owned string[] keys) throws Error {
+        most = int.max (most, ++active);
+        Timeout.add (20, write_policy.callback);
+        yield;
+        yield base.write_policy (kind, values, (owned) keys);
+        active--;
+    }
+}
+
+void test_writes_queue () {
+    var backend = new SlowBackend ();
+    var finished = 0;
+    for (var i = 0; i < 3; i++) {
+        backend.set_policy.begin ("p", dict ("{'k%d': <%d>}".printf (i, i)), { "k%d".printf (i) }, () => finished++);
+    }
+    assert (backend.saving == 3);
+    wait_for (() => finished == 3);
+    assert (backend.most == 1);
+    assert (backend.saving == 0);
+    // Each change was applied to the result of the one before
+    assert (backend.policies["p"].n_children () == 3);
+}
+
+void test_read_only_is_not_written () {
+    var backend = new FakeBackend ();
+    var writes = backend.writes;
+    var locked = new ReadOnly ();
+    var done = false;
+    locked.set_policy.begin ("p", dict ("{'a': <1>}"), { "a" }, () => done = true);
+    wait_for (() => done);
+    assert (locked.writes.length == 0);
+    assert (writes.length == 0);
+}
+
+class ReadOnly : FakeBackend {
+    public ReadOnly () {
+        can_edit = false;
+    }
+}
+
+void test_remote_load () {
+    family.fail = null;
+    family.device = device_json (false);
+    var backend = loaded_backend ();
+    assert (backend.person_name == "Kim Child");
+    assert (backend.can_edit);
+    assert (!backend.offline);
+    assert (backend.picture == null);
+    assert (backend.lists_updated () == null);
+
+    var checked = false;
+    backend.get_apps.begin ((obj, res) => {
+        var apps = backend.get_apps.end (res);
+        assert (apps.length == 1);
+        assert (apps[0].name == "Game");
+        assert (apps[0].key == "app/org.example.Game/x86_64/stable");
+        checked = true;
+    });
+    wait_for (() => checked);
+
+    var used = false;
+    backend.used_today.begin ((obj, res) => {
+        assert (backend.used_today.end (res) == 3600);
+        used = true;
+    });
+    wait_for (() => used);
+
+    var refused = false;
+    backend.get_policy.begin ("ai", (obj, res) => {
+        try {
+            backend.get_policy.end (res);
+        } catch (Error e) {
+            refused = e is IOError.NOT_SUPPORTED;
+        }
+    });
+    wait_for (() => refused);
+}
+
+void test_remote_offline_is_read_only () {
+    family.fail = null;
+    family.device = device_json (true, "lists");
+    var backend = loaded_backend ();
+    assert (backend.offline);
+    assert (!backend.can_edit);
+    assert (backend.fetched != null);
+    assert (backend.lists_updated ().to_unix () == 1000);
+}
+
+void test_remote_unreachable () {
+    family.fail = "Nobody answered";
+    var backend = new PC.RemoteBackend ("link-1", "kim");
+    string? message = null;
+    backend.failed.connect ((text) => message = text);
+    backend.load.begin ();
+    wait_for (() => message != null);
+    // The D-Bus error name is not part of what the person reads
+    assert (message == "Nobody answered");
+    assert (backend.offline && !backend.can_edit && backend.fetched == null);
+
+    var apps_checked = false;
+    backend.get_apps.begin ((obj, res) => {
+        assert (backend.get_apps.end (res).length == 0);
+        apps_checked = true;
+    });
+    wait_for (() => apps_checked);
+    family.fail = null;
+}
+
+void test_remote_write () {
+    family.fail = null;
+    family.device = device_json (false);
+    var backend = loaded_backend ();
+    family.calls = {};
+    var done = false;
+    backend.set_policy.begin ("limits", dict ("{'LimitType': <uint32 7>}"), { "LimitType" }, () => done = true);
+    wait_for (() => done);
+    assert (family.calls.length == 1);
+    // Sent against the revision that was read, with what was not being changed left in
+    assert (family.calls[0].has_prefix ("set_device_policy limits r1 "));
+    assert ("'Keep'" in family.calls[0]);
+    assert ("uint32 7" in family.calls[0]);
+
+    // The next one builds on the revision that came back
+    done = false;
+    backend.set_policy.begin ("limits", dict ("{'LimitType': <uint32 8>}"), { "LimitType" }, () => done = true);
+    wait_for (() => done);
+    assert (family.calls[1].has_prefix ("set_device_policy limits r1+1 "));
+}
+
+void test_remote_write_refused_reads_again () {
+    family.fail = null;
+    family.device = device_json (false);
+    var backend = loaded_backend ();
+    family.calls = {};
+    family.fail = "Changed meanwhile";
+    var refused = false;
+    backend.set_policy.begin ("limits", dict ("{'LimitType': <uint32 7>}"), { "LimitType" }, (obj, res) => {
+        try {
+            backend.set_policy.end (res);
+        } catch (Error e) {
+            refused = "Changed meanwhile" in e.message;
+        }
+    });
+    wait_for (() => refused);
+    assert (family.calls.length == 2);
+    assert (family.calls[1] == "get_device_policy link-1 kim");
+    assert (backend.saving == 0);
+    family.fail = null;
+}
+
+void test_remote_reports () {
+    family.fail = null;
+    var backend = new PC.RemoteBackend ("link-1", "kim");
+    var done = 0;
+    backend.get_app_usage.begin ("2026-01-02", (obj, res) => {
+        try {
+            assert (backend.get_app_usage.end (res) == "usage of kim");
+            done++;
+        } catch (Error e) {
+            error (e.message);
+        }
+    });
+    backend.get_activity.begin ("", (obj, res) => {
+        try {
+            assert (backend.get_activity.end (res) == "activity of kim");
+            done++;
+        } catch (Error e) {
+            error (e.message);
+        }
+    });
+    wait_for (() => done == 2);
+    assert ("get_device_app_usage 2026-01-02" in family.calls);
+}
+
+void test_app_entries () {
+    var parser = new Json.Parser ();
+    try {
+        parser.load_from_data ("""[
+            {"id": "a.desktop", "name": "A", "description": "", "icon": "/no/such/icon.png", "ref": "", "path": "/usr/bin/a"},
+            {"id": "b.desktop", "name": "B", "description": "", "icon": "no-such-themed-icon", "image": "aGVsbG8=",
+             "ref": "", "path": "/usr/bin/b"}
+        ]""");
+    } catch (Error e) {
+        error (e.message);
+    }
+    var apps = PC.AppEntry.from_json (parser.get_root ().get_array ());
+    assert (apps.length == 2);
+    assert (apps[0].key == "/usr/bin/a");
+    assert (((ThemedIcon) apps[0].icon).names[0] == "application-default-icon");
+    // An icon this computer does not have comes from the picture sent with the list
+    var sent = (BytesIcon) apps[1].icon;
+    assert (sent.bytes.compare (new Bytes ("hello".data)) == 0);
+}
+
+void test_utils () {
+    assert (PC.Utils.remove_comments ("# a\nb\n  # c\nd") == "b\nd\n");
+    var markup = PC.Utils.create_markup ("<Kim>", "a & b");
+    assert ("&lt;Kim&gt;" in markup);
+    assert ("a &amp; b" in markup);
+}
+
+public int main (string[] args) {
+    var skip = start (ref args);
+    if (skip != 0) {
+        return skip;
+    }
+    family = serve_family ();
+    Test.add_func ("/backend/merge", test_merge);
+    Test.add_func ("/backend/writes-queue", test_writes_queue);
+    Test.add_func ("/backend/read-only", test_read_only_is_not_written);
+    Test.add_func ("/remote/load", test_remote_load);
+    Test.add_func ("/remote/offline", test_remote_offline_is_read_only);
+    Test.add_func ("/remote/unreachable", test_remote_unreachable);
+    Test.add_func ("/remote/write", test_remote_write);
+    Test.add_func ("/remote/write-refused", test_remote_write_refused_reads_again);
+    Test.add_func ("/remote/reports", test_remote_reports);
+    Test.add_func ("/apps/from-json", test_app_entries);
+    Test.add_func ("/utils/text", test_utils);
+    return Test.run ();
+}
