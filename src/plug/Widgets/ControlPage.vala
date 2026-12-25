@@ -96,6 +96,7 @@ public class PC.Widgets.ControlPage : Switchboard.SettingsPage {
             margin_bottom = 12,
             stack = stack
         };
+        Marble.StackSwitcher.style (switcher);
 
         var size_group = new Gtk.SizeGroup (HORIZONTAL);
 

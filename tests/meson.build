@@ -7,6 +7,8 @@ test_deps = [
     gobject_dep,
     gee_dep,
     granite_dep,
+    dependency('marble-7'),
+    dependency('marble-core-1'),  # for the types in Marble's vapi
     gtk_dep,
     hdy_dep,
     flatpak_dep,
