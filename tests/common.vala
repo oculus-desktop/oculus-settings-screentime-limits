@@ -1,3 +1,6 @@
+[CCode (cname = "g_assert_cmpint", cheader_filename = "glib.h")]
+extern void assert_cmpint64 (int64 n1, CompareOperator cmp, int64 n2);
+
 /* What the tests share: the start of a test program, waiting, walking a widget tree, a backend that keeps its
  * policies in memory, and a stand-in for oculus-familyd on the test's own bus, taken for the system one. */
 
@@ -24,7 +27,7 @@ int start (ref unowned string[] args) {
 void wait_for (owned Condition done) {
     var until = get_monotonic_time () + 5 * TimeSpan.SECOND;
     while (!done ()) {
-        assert (get_monotonic_time () < until);
+        assert_cmpint64 (get_monotonic_time (), CompareOperator.LT, until);
         if (!MainContext.default ().iteration (false)) {
             Thread.usleep (1000);
         }

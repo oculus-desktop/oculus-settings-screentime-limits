@@ -1,6 +1,9 @@
 /* Policy merging, one write at a time, and a linked computer's account read and written through a fake
  * oculus-familyd */
 
+[CCode (cname = "g_assert_cmpuint", cheader_filename = "glib.h")]
+extern void assert_cmpuint64 (uint64 n1, CompareOperator cmp, uint64 n2);
+
 FakeFamily family;
 
 string device_json (bool offline, string extra = "") {
@@ -41,14 +44,17 @@ void test_merge () {
     // A is replaced, C is not named and stays, B is named and has a new value, D is not named and is ignored
     var merged = PC.Backend.merge (old, values, { "A", "B" });
     int32 number = 0;
-    assert (merged.lookup ("A", "i", out number) && number == 10);
-    assert (merged.lookup ("B", "i", out number) && number == 20);
-    assert (merged.lookup ("C", "i", out number) && number == 3);
-    assert (!merged.lookup ("D", "i", out number));
+    assert_true (merged.lookup ("A", "i", out number));
+    assert_cmpint (number, CompareOperator.EQ, 10);
+    assert_true (merged.lookup ("B", "i", out number));
+    assert_cmpint (number, CompareOperator.EQ, 20);
+    assert_true (merged.lookup ("C", "i", out number));
+    assert_cmpint (number, CompareOperator.EQ, 3);
+    assert_false (merged.lookup ("D", "i", out number));
     // A named key with no new value is removed
     var removed = PC.Backend.merge (old, dict ("@a{sv} {}"), { "B" });
-    assert (removed.n_children () == 2);
-    assert (!removed.lookup ("B", "i", out number));
+    assert_cmpuint64 (removed.n_children (), CompareOperator.EQ, 2);
+    assert_false (removed.lookup ("B", "i", out number));
 }
 
 class SlowBackend : FakeBackend {
@@ -70,12 +76,12 @@ void test_writes_queue () {
     for (var i = 0; i < 3; i++) {
         backend.set_policy.begin ("p", dict ("{'k%d': <%d>}".printf (i, i)), { "k%d".printf (i) }, () => finished++);
     }
-    assert (backend.saving == 3);
+    assert_cmpint (backend.saving, CompareOperator.EQ, 3);
     wait_for (() => finished == 3);
-    assert (backend.most == 1);
-    assert (backend.saving == 0);
+    assert_cmpint (backend.most, CompareOperator.EQ, 1);
+    assert_cmpint (backend.saving, CompareOperator.EQ, 0);
     // Each change was applied to the result of the one before
-    assert (backend.policies["p"].n_children () == 3);
+    assert_cmpuint64 (backend.policies["p"].n_children (), CompareOperator.EQ, 3);
 }
 
 void test_read_only_is_not_written () {
@@ -85,8 +91,8 @@ void test_read_only_is_not_written () {
     var done = false;
     locked.set_policy.begin ("p", dict ("{'a': <1>}"), { "a" }, () => done = true);
     wait_for (() => done);
-    assert (locked.writes.length == 0);
-    assert (writes.length == 0);
+    assert_cmpint (locked.writes.length, CompareOperator.EQ, 0);
+    assert_cmpint (writes.length, CompareOperator.EQ, 0);
 }
 
 class ReadOnly : FakeBackend {
@@ -99,25 +105,25 @@ void test_remote_load () {
     family.fail = null;
     family.device = device_json (false);
     var backend = loaded_backend ();
-    assert (backend.person_name == "Kim Child");
-    assert (backend.can_edit);
-    assert (!backend.offline);
-    assert (backend.picture == null);
-    assert (backend.lists_updated () == null);
+    assert_cmpstr (backend.person_name, CompareOperator.EQ, "Kim Child");
+    assert_true (backend.can_edit);
+    assert_false (backend.offline);
+    assert_null (backend.picture);
+    assert_null (backend.lists_updated ());
 
     var checked = false;
     backend.get_apps.begin ((obj, res) => {
         var apps = backend.get_apps.end (res);
-        assert (apps.length == 1);
-        assert (apps[0].name == "Game");
-        assert (apps[0].key == "app/org.example.Game/x86_64/stable");
+        assert_cmpint (apps.length, CompareOperator.EQ, 1);
+        assert_cmpstr (apps[0].name, CompareOperator.EQ, "Game");
+        assert_cmpstr (apps[0].key, CompareOperator.EQ, "app/org.example.Game/x86_64/stable");
         checked = true;
     });
     wait_for (() => checked);
 
     var used = false;
     backend.used_today.begin ((obj, res) => {
-        assert (backend.used_today.end (res) == 3600);
+        assert_cmpint64 (backend.used_today.end (res), CompareOperator.EQ, 3600);
         used = true;
     });
     wait_for (() => used);
@@ -137,10 +143,10 @@ void test_remote_offline_is_read_only () {
     family.fail = null;
     family.device = device_json (true, "lists");
     var backend = loaded_backend ();
-    assert (backend.offline);
-    assert (!backend.can_edit);
-    assert (backend.fetched != null);
-    assert (backend.lists_updated ().to_unix () == 1000);
+    assert_true (backend.offline);
+    assert_false (backend.can_edit);
+    assert_nonnull (backend.fetched);
+    assert_cmpint64 (backend.lists_updated ().to_unix (), CompareOperator.EQ, 1000);
 }
 
 void test_remote_unreachable () {
@@ -151,12 +157,14 @@ void test_remote_unreachable () {
     backend.load.begin ();
     wait_for (() => message != null);
     // The D-Bus error name is not part of what the person reads
-    assert (message == "Nobody answered");
-    assert (backend.offline && !backend.can_edit && backend.fetched == null);
+    assert_cmpstr (message, CompareOperator.EQ, "Nobody answered");
+    assert_true (backend.offline);
+    assert_false (backend.can_edit);
+    assert_null (backend.fetched);
 
     var apps_checked = false;
     backend.get_apps.begin ((obj, res) => {
-        assert (backend.get_apps.end (res).length == 0);
+        assert_cmpint (backend.get_apps.end (res).length, CompareOperator.EQ, 0);
         apps_checked = true;
     });
     wait_for (() => apps_checked);
@@ -171,17 +179,17 @@ void test_remote_write () {
     var done = false;
     backend.set_policy.begin ("limits", dict ("{'LimitType': <uint32 7>}"), { "LimitType" }, () => done = true);
     wait_for (() => done);
-    assert (family.calls.length == 1);
+    assert_cmpint (family.calls.length, CompareOperator.EQ, 1);
     // Sent against the revision that was read, with what was not being changed left in
-    assert (family.calls[0].has_prefix ("set_device_policy limits r1 "));
-    assert ("'Keep'" in family.calls[0]);
-    assert ("uint32 7" in family.calls[0]);
+    assert_true (family.calls[0].has_prefix ("set_device_policy limits r1 "));
+    assert_true ("'Keep'" in family.calls[0]);
+    assert_true ("uint32 7" in family.calls[0]);
 
     // The next one builds on the revision that came back
     done = false;
     backend.set_policy.begin ("limits", dict ("{'LimitType': <uint32 8>}"), { "LimitType" }, () => done = true);
     wait_for (() => done);
-    assert (family.calls[1].has_prefix ("set_device_policy limits r1+1 "));
+    assert_true (family.calls[1].has_prefix ("set_device_policy limits r1+1 "));
 }
 
 void test_remote_write_refused_reads_again () {
@@ -199,9 +207,9 @@ void test_remote_write_refused_reads_again () {
         }
     });
     wait_for (() => refused);
-    assert (family.calls.length == 2);
-    assert (family.calls[1] == "get_device_policy link-1 kim");
-    assert (backend.saving == 0);
+    assert_cmpint (family.calls.length, CompareOperator.EQ, 2);
+    assert_cmpstr (family.calls[1], CompareOperator.EQ, "get_device_policy link-1 kim");
+    assert_cmpint (backend.saving, CompareOperator.EQ, 0);
     family.fail = null;
 }
 
@@ -211,7 +219,7 @@ void test_remote_reports () {
     var done = 0;
     backend.get_app_usage.begin ("2026-01-02", (obj, res) => {
         try {
-            assert (backend.get_app_usage.end (res) == "usage of kim");
+            assert_cmpstr (backend.get_app_usage.end (res), CompareOperator.EQ, "usage of kim");
             done++;
         } catch (Error e) {
             error (e.message);
@@ -219,14 +227,14 @@ void test_remote_reports () {
     });
     backend.get_activity.begin ("", (obj, res) => {
         try {
-            assert (backend.get_activity.end (res) == "activity of kim");
+            assert_cmpstr (backend.get_activity.end (res), CompareOperator.EQ, "activity of kim");
             done++;
         } catch (Error e) {
             error (e.message);
         }
     });
     wait_for (() => done == 2);
-    assert ("get_device_app_usage 2026-01-02" in family.calls);
+    assert_true ("get_device_app_usage 2026-01-02" in family.calls);
 }
 
 void test_app_entries () {
@@ -241,19 +249,19 @@ void test_app_entries () {
         error (e.message);
     }
     var apps = PC.AppEntry.from_json (parser.get_root ().get_array ());
-    assert (apps.length == 2);
-    assert (apps[0].key == "/usr/bin/a");
-    assert (((ThemedIcon) apps[0].icon).names[0] == "application-default-icon");
+    assert_cmpint (apps.length, CompareOperator.EQ, 2);
+    assert_cmpstr (apps[0].key, CompareOperator.EQ, "/usr/bin/a");
+    assert_cmpstr (((ThemedIcon) apps[0].icon).names[0], CompareOperator.EQ, "application-default-icon");
     // An icon this computer does not have comes from the picture sent with the list
     var sent = (BytesIcon) apps[1].icon;
-    assert (sent.bytes.compare (new Bytes ("hello".data)) == 0);
+    assert_cmpint (sent.bytes.compare (new Bytes ("hello".data)), CompareOperator.EQ, 0);
 }
 
 void test_utils () {
-    assert (PC.Utils.remove_comments ("# a\nb\n  # c\nd") == "b\nd\n");
+    assert_cmpstr (PC.Utils.remove_comments ("# a\nb\n  # c\nd"), CompareOperator.EQ, "b\nd\n");
     var markup = PC.Utils.create_markup ("<Kim>", "a & b");
-    assert ("&lt;Kim&gt;" in markup);
-    assert ("a &amp; b" in markup);
+    assert_true ("&lt;Kim&gt;" in markup);
+    assert_true ("a &amp; b" in markup);
 }
 
 public int main (string[] args) {

@@ -49,11 +49,11 @@ void test_viewer_gets_secret_on_stdin () {
         error (e.message);
     }
     var lines = input.split ("\n");
-    assert ("/v:[fd7a::1]:3390" in lines);
-    assert ("/p:s3cret" in lines);
-    assert ("/cert:fingerprint:sha256:ab:cd" in lines);
-    assert (arguments.strip () == "/args-from:stdin");
-    assert (!failed);
+    assert_true ("/v:[fd7a::1]:3390" in lines);
+    assert_true ("/p:s3cret" in lines);
+    assert_true ("/cert:fingerprint:sha256:ab:cd" in lines);
+    assert_cmpstr (arguments.strip (), CompareOperator.EQ, "/args-from:stdin");
+    assert_false (failed);
 }
 
 void test_viewer_that_never_starts () {
@@ -79,12 +79,12 @@ void test_family_page () {
     var page = new PC.Widgets.FamilyPage ();
     var window = show (page);
     wait_for (() => find_row (page, "Pat, on desk") != null);
-    assert (((Adw.ActionRow) find_row (page, "Pat, on desk")).subtitle == "Signs in as parent-pat");
-    assert (((Adw.ActionRow) find_row (page, "Waiting for laptop")).subtitle.has_suffix ("nobody-here"));
+    assert_cmpstr (((Adw.ActionRow) find_row (page, "Pat, on desk")).subtitle, CompareOperator.EQ, "Signs in as parent-pat");
+    assert_true (((Adw.ActionRow) find_row (page, "Waiting for laptop")).subtitle.has_suffix ("nobody-here"));
     var tablet = (Adw.ActionRow) find_row (page, "tablet");
-    assert ("ssh parent-me@tablet" in tablet.subtitle);
-    assert ("sign-in expires on" in tablet.subtitle);
-    assert ("sign-in has expired" in ((Adw.ActionRow) find_row (page, "old")).subtitle);
+    assert_true ("ssh parent-me@tablet" in tablet.subtitle);
+    assert_true ("sign-in expires on" in tablet.subtitle);
+    assert_true ("sign-in has expired" in ((Adw.ActionRow) find_row (page, "old")).subtitle);
 
     find_button (find_row (page, "Pat, on desk"), "Remove…").clicked ();
     find_button (find_row (page, "Waiting for laptop"), "Cancel").clicked ();
@@ -106,7 +106,7 @@ void test_family_page () {
     family.screen = SCREEN;
     find_button (tablet, "Open Desktop").clicked ();
     wait_for (() => has_text (page, "Could not show the desktop on tablet."));
-    assert ("open_desktop c1" in family.calls);
+    assert_true ("open_desktop c1" in family.calls);
 
     // A change announced by the service is shown
     family.state = """{ "relaying": false, "parents": [], "invitations": [], "devices": [] }""";
@@ -145,24 +145,24 @@ void test_requests () {
         done = true;
     });
     wait_for (() => done && find_row (requests, "Install Chess (ages 12 and up)") != null);
-    assert (((Adw.ActionRow) find_row (requests, "Install Chess (ages 12 and up)")).subtitle == "Kim, on tablet");
-    assert (find_row (requests, "30 more minutes") != null);
-    assert (((Adw.ActionRow) find_row (requests, "Visit example.com")).subtitle == "Approved. Try again.");
-    assert (((Adw.ActionRow) find_row (requests, "Use the creative AI apps")).subtitle == "Waiting for a parent");
-    assert (find_row (requests, "The rest of the day") != null);
+    assert_cmpstr (((Adw.ActionRow) find_row (requests, "Install Chess (ages 12 and up)")).subtitle, CompareOperator.EQ, "Kim, on tablet");
+    assert_nonnull (find_row (requests, "30 more minutes"));
+    assert_cmpstr (((Adw.ActionRow) find_row (requests, "Visit example.com")).subtitle, CompareOperator.EQ, "Approved. Try again.");
+    assert_cmpstr (((Adw.ActionRow) find_row (requests, "Use the creative AI apps")).subtitle, CompareOperator.EQ, "Waiting for a parent");
+    assert_nonnull (find_row (requests, "The rest of the day"));
     // Answered ones need nothing more
-    assert (find_row (requests, "Use Gone") == null);
+    assert_null (find_row (requests, "Use Gone"));
 
     var entry = (Gtk.Entry) find_all (requests, typeof (Gtk.Entry))[0];
     var ask = find_button (requests, "Ask a Parent");
     entry.text = "not a site";
-    assert (!ask.sensitive);
+    assert_false (ask.sensitive);
     entry.text = "https://Games.Example.com/play";
-    assert (ask.sensitive);
+    assert_true (ask.sensitive);
     ask.clicked ();
     wait_for (() => "ask_website games.example.com" in family.calls);
     wait_for (() => has_text (requests, "Asked for games.example.com."));
-    assert (entry.text == "");
+    assert_cmpstr (entry.text, CompareOperator.EQ, "");
 
     family.fail = "You already asked";
     entry.text = "games.example.com";
@@ -171,7 +171,7 @@ void test_requests () {
     family.fail = null;
 
     var relay = (Adw.SwitchRow) find_row (requests, "Hold family requests for other devices");
-    assert (relay.active);
+    assert_true (relay.active);
     family.calls = {};
     relay.active = false;
     wait_for (() => "set_relaying false" in family.calls);
@@ -200,19 +200,19 @@ void test_linked_account_page () {
     var window = show (page);
     wait_for (() => page.title == "Kim Child");
     // Only an account on another computer has AI settings
-    assert (page.stack.get_child_by_name ("ai") != null);
-    assert (page.stack.get_child_by_name ("apps").sensitive);
+    assert_nonnull (page.stack.get_child_by_name ("ai"));
+    assert_true (page.stack.get_child_by_name ("apps").sensitive);
 
     fake_viewer (1);
     family.screen = SCREEN;
     find_button (page, "View Screen").clicked ();
     wait_for (() => has_text (page, "Could not show the screen of Kim Child."));
-    assert ("view_screen link-1 kim" in family.calls);
+    assert_true ("view_screen link-1 kim" in family.calls);
 
     family.device = device (true);
     backend.load.begin ();
     wait_for (() => has_text (page, "Family tablet can't be reached."));
-    assert (!page.stack.get_child_by_name ("apps").sensitive);
+    assert_false (page.stack.get_child_by_name ("apps").sensitive);
     window.destroy ();
 }
 
