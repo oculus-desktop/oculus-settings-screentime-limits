@@ -4,8 +4,6 @@
 [CCode (cname = "g_assert_cmpuint", cheader_filename = "glib.h")]
 extern void assert_cmpuint64 (uint64 n1, CompareOperator cmp, uint64 n2);
 
-FakeFamily family;
-
 string device_json (bool offline, string extra = "") {
     var builder = new Json.Builder ();
     builder.begin_object ();
@@ -102,7 +100,6 @@ class ReadOnly : FakeBackend {
 }
 
 void test_remote_load () {
-    family.fail = null;
     family.device = device_json (false);
     var backend = loaded_backend ();
     assert_cmpstr (backend.person_name, CompareOperator.EQ, "Kim Child");
@@ -140,7 +137,6 @@ void test_remote_load () {
 }
 
 void test_remote_offline_is_read_only () {
-    family.fail = null;
     family.device = device_json (true, "lists");
     var backend = loaded_backend ();
     assert_true (backend.offline);
@@ -168,11 +164,9 @@ void test_remote_unreachable () {
         apps_checked = true;
     });
     wait_for (() => apps_checked);
-    family.fail = null;
 }
 
 void test_remote_write () {
-    family.fail = null;
     family.device = device_json (false);
     var backend = loaded_backend ();
     family.calls = {};
@@ -193,7 +187,6 @@ void test_remote_write () {
 }
 
 void test_remote_write_refused_reads_again () {
-    family.fail = null;
     family.device = device_json (false);
     var backend = loaded_backend ();
     family.calls = {};
@@ -210,11 +203,9 @@ void test_remote_write_refused_reads_again () {
     assert_cmpint (family.calls.length, CompareOperator.EQ, 2);
     assert_cmpstr (family.calls[1], CompareOperator.EQ, "get_device_policy link-1 kim");
     assert_cmpint (backend.saving, CompareOperator.EQ, 0);
-    family.fail = null;
 }
 
 void test_remote_reports () {
-    family.fail = null;
     var backend = new PC.RemoteBackend ("link-1", "kim");
     var done = 0;
     backend.get_app_usage.begin ("2026-01-02", (obj, res) => {
@@ -269,17 +260,18 @@ public int main (string[] args) {
     if (skip != 0) {
         return skip;
     }
-    family = serve_family ();
     Test.add_func ("/backend/merge", test_merge);
     Test.add_func ("/backend/writes-queue", test_writes_queue);
     Test.add_func ("/backend/read-only", test_read_only_is_not_written);
-    Test.add_func ("/remote/load", test_remote_load);
-    Test.add_func ("/remote/offline", test_remote_offline_is_read_only);
-    Test.add_func ("/remote/unreachable", test_remote_unreachable);
-    Test.add_func ("/remote/write", test_remote_write);
-    Test.add_func ("/remote/write-refused", test_remote_write_refused_reads_again);
-    Test.add_func ("/remote/reports", test_remote_reports);
+    var remote_cases = new TestSuite ("remote");
+    remote_cases.add (new TestCase ("load", family_up, test_remote_load, family_down));
+    remote_cases.add (new TestCase ("offline", family_up, test_remote_offline_is_read_only, family_down));
+    remote_cases.add (new TestCase ("unreachable", family_up, test_remote_unreachable, family_down));
+    remote_cases.add (new TestCase ("write", family_up, test_remote_write, family_down));
+    remote_cases.add (new TestCase ("write-refused", family_up, test_remote_write_refused_reads_again, family_down));
+    remote_cases.add (new TestCase ("reports", family_up, test_remote_reports, family_down));
+    TestSuite.get_root ().add_suite ((owned) remote_cases);
     Test.add_func ("/apps/from-json", test_app_entries);
     Test.add_func ("/utils/text", test_utils);
-    return Test.run ();
+    return finish ();
 }

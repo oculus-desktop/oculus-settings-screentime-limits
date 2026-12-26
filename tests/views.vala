@@ -19,8 +19,35 @@ Mct.SessionLimits read_limits (Variant value) {
 }
 
 /* Switches in the order they are on the page: weekends, daily schedule, time per day */
+/* Each case's own policies, and for the ones that show a page, the window it is shown in */
+FakeBackend backend;
+Gtk.Window window;
+
+void backend_up () {
+    backend = new FakeBackend ();
+}
+
+void backend_down () {
+    backend = null;
+}
+
+void window_up () {
+    backend_up ();
+    window = new Gtk.Window ();
+}
+
+void window_down () {
+    // GLib also calls this for a case it frees without having run it (-p, a subprocess)
+    if (window == null) {
+        return;
+    }
+
+    window.destroy ();
+    window = null;
+    backend_down ();
+}
+
 void test_time_limits () {
-    var backend = new FakeBackend ();
     backend.policies["limits"] = limits (true, 8 * 3600, 20 * 3600, true, 90 * 60);
     backend.used = 45 * 60;
     var view = new PC.Widgets.TimeLimitView (backend, "Kim");
@@ -64,7 +91,6 @@ void test_time_limits () {
 }
 
 void test_weekend_hours () {
-    var backend = new FakeBackend ();
     backend.policies["limits"] = limits (true, 9 * 3600, 18 * 3600, false, 0);
     backend.policies["week"] = dict ("@a{sv} {}");
     var view = new PC.Widgets.TimeLimitView (backend, "Kim");
@@ -92,7 +118,6 @@ void test_weekend_hours () {
 }
 
 void test_weekend_hours_shown () {
-    var backend = new FakeBackend ();
     backend.policies["limits"] = limits (true, 0, 3600, false, 0);
     backend.policies["week"] = dict ("{'Scheduled': <true>, 'Budgeted': <true>, "
         + "'Weekdays': <(uint32 25200, uint32 68400, uint32 3600)>, "
@@ -111,7 +136,6 @@ void test_weekend_hours_shown () {
 }
 
 void test_refused_limits () {
-    var backend = new FakeBackend ();
     backend.policies["limits"] = limits (false, 0, 3600, false, 0);
     var view = new PC.Widgets.TimeLimitView (backend, "Kim");
     settle ();
@@ -122,7 +146,6 @@ void test_refused_limits () {
 }
 
 void test_ai () {
-    var backend = new FakeBackend ();
     backend.policies["ai"] = dict ("{'allowed': <['creative', 'cloud']>}");
     var box = new PC.Widgets.AiBox (backend);
     var switches = find_all (box, typeof (Gtk.Switch));
@@ -169,7 +192,6 @@ void add_website (Adw.EntryRow entry, string text) {
 }
 
 void test_websites () {
-    var backend = new FakeBackend ();
     backend.policies["web"] = web_filter (Mct.WebFilterType.NONE);
     var box = new PC.Widgets.InternetBox (backend);
     var filtering = (Adw.SwitchRow) find_row (box, "Filter Websites");
@@ -216,7 +238,6 @@ void test_websites () {
 }
 
 void test_websites_failure () {
-    var backend = new FakeBackend ();
     backend.policies["web"] = web_filter (Mct.WebFilterType.BLOCKLIST, { "one.example" });
     var box = new PC.Widgets.InternetBox (backend);
     wait_for (() => find_row (box, "one.example") != null);
@@ -226,7 +247,7 @@ void test_websites_failure () {
 }
 
 void test_websites_unavailable () {
-    var box = new PC.Widgets.InternetBox (new FakeBackend ());
+    var box = new PC.Widgets.InternetBox (backend);
     var filtering = (Adw.SwitchRow) find_row (box, "Filter Websites");
     // The page warns that there is no filter to read
     wait_for (() => has_text (box, "Website blocking is not available."));
@@ -250,7 +271,6 @@ int shown_rows (Gtk.Widget root) {
 }
 
 void test_blocked_apps () {
-    var backend = new FakeBackend ();
     backend.apps.add (app ("Zeta", "", "/usr/bin/zeta"));
     backend.apps.add (app ("Game", "app/org.example.Game/x86_64/stable", ""));
     backend.apps.add (app ("Phone", "android/com.example.phone", ""));
@@ -282,7 +302,6 @@ void test_blocked_apps () {
 }
 
 void test_age_rating () {
-    var backend = new FakeBackend ();
     backend.policies["apps"] = dict ("@a{sv} {}");
     var box = new PC.Widgets.AppsBox (backend);
     settle ();
@@ -328,7 +347,6 @@ void test_chooser () {
 }
 
 void test_usage () {
-    var backend = new FakeBackend ();
     var now = new DateTime.now_local ();
     var yesterday = now.add_days (-1).format ("%F");
     var start = now.to_unix () - 3600;
@@ -341,7 +359,7 @@ void test_usage () {
                       {"id": "game.desktop", "start": %s, "seconds": 600} ] }""".printf (
         now.format ("%F"), yesterday, start.to_string (), (start + 600).to_string (), (start + 620).to_string ());
     var view = new PC.Widgets.UsageView (backend);
-    var window = new Gtk.Window () { child = view };
+    window.child = view;
     window.present ();
     wait_for (() => has_text (view, "1 hour 30 minutes"));
     assert_true (has_text (view, "Desktop"));
@@ -363,15 +381,13 @@ void test_usage () {
     assert_cmpstr (((Gtk.StringObject) days.model.get_item (1)).string, CompareOperator.EQ, "Yesterday");
     days.selected = 1;
     wait_for (() => yesterday in backend.usage_asked);
-    window.destroy ();
 }
 
 void test_usage_unreadable () {
-    var view = new PC.Widgets.UsageView (new FakeBackend ());
-    var window = new Gtk.Window () { child = view };
+    var view = new PC.Widgets.UsageView (backend);
+    window.child = view;
     window.present ();
     wait_for (() => has_text (view, "What was used can't be read: Nothing records it on this computer."));
-    window.destroy ();
 }
 
 public int main (string[] args) {
@@ -380,18 +396,28 @@ public int main (string[] args) {
         return skip;
     }
     // Refusals and missing policies are reported with warnings, which are what is being provoked
-    Test.add_func ("/time/limits", test_time_limits);
-    Test.add_func ("/time/weekend", test_weekend_hours);
-    Test.add_func ("/time/weekend-shown", test_weekend_hours_shown);
-    Test.add_func ("/time/refused", test_refused_limits);
-    Test.add_func ("/ai/switches", test_ai);
-    Test.add_func ("/web/sites", test_websites);
-    Test.add_func ("/web/failure", test_websites_failure);
-    Test.add_func ("/web/unavailable", test_websites_unavailable);
-    Test.add_func ("/apps/blocked", test_blocked_apps);
-    Test.add_func ("/apps/age", test_age_rating);
+    var time = new TestSuite ("time");
+    time.add (new TestCase ("limits", backend_up, test_time_limits, backend_down));
+    time.add (new TestCase ("weekend", backend_up, test_weekend_hours, backend_down));
+    time.add (new TestCase ("weekend-shown", backend_up, test_weekend_hours_shown, backend_down));
+    time.add (new TestCase ("refused", backend_up, test_refused_limits, backend_down));
+    TestSuite.get_root ().add_suite ((owned) time);
+    var ai = new TestSuite ("ai");
+    ai.add (new TestCase ("switches", backend_up, test_ai, backend_down));
+    TestSuite.get_root ().add_suite ((owned) ai);
+    var web = new TestSuite ("web");
+    web.add (new TestCase ("sites", backend_up, test_websites, backend_down));
+    web.add (new TestCase ("failure", backend_up, test_websites_failure, backend_down));
+    web.add (new TestCase ("unavailable", backend_up, test_websites_unavailable, backend_down));
+    TestSuite.get_root ().add_suite ((owned) web);
+    var apps = new TestSuite ("apps");
+    apps.add (new TestCase ("blocked", backend_up, test_blocked_apps, backend_down));
+    apps.add (new TestCase ("age", backend_up, test_age_rating, backend_down));
+    TestSuite.get_root ().add_suite ((owned) apps);
     Test.add_func ("/apps/chooser", test_chooser);
-    Test.add_func ("/usage/day", test_usage);
-    Test.add_func ("/usage/unreadable", test_usage_unreadable);
-    return Test.run ();
+    var usage = new TestSuite ("usage");
+    usage.add (new TestCase ("day", window_up, test_usage, window_down));
+    usage.add (new TestCase ("unreadable", window_up, test_usage_unreadable, window_down));
+    TestSuite.get_root ().add_suite ((owned) usage);
+    return finish ();
 }

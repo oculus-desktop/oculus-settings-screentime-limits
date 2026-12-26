@@ -19,9 +19,7 @@ test_deps = [
     posix_dep,
 ]
 
-# Each test runs on a bus of its own
-dbus_run_session = find_program('dbus-run-session', required: false)
-
+# Each test starts a private bus of its own, which needs dbus-daemon
 foreach name : ['backend', 'views', 'family']
     exe = executable(
         'test-' + name,
@@ -31,7 +29,5 @@ foreach name : ['backend', 'views', 'family']
         dependencies: test_deps,
         build_by_default: false,
     )
-    if dbus_run_session.found()
-        test(name, dbus_run_session, args: ['--', exe], timeout: 60)
-    endif
+    test(name, exe, timeout: 60)
 endforeach

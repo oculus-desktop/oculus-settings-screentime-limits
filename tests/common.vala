@@ -6,21 +6,101 @@ extern void assert_cmpint64 (int64 n1, CompareOperator cmp, int64 n2);
 
 delegate bool Condition ();
 
+/* The desktop's settings portal, which Granite asks about the person as it starts: without one it turns to
+ * AccountsService, which nothing here stands in for */
+[DBus (name = "org.freedesktop.portal.Settings")]
+class FakePortal : Object {
+    public Variant read (string space, string key) throws Error {
+        return new Variant.variant (read_one (space, key));
+    }
+
+    public Variant read_one (string space, string key) throws Error {
+        switch (key) {
+            case "color-scheme":
+                return new Variant.uint32 (0);
+            case "accent-color":
+                return new Variant ("(ddd)", 0.2, 0.4, 0.6);
+            default:
+                throw new IOError.NOT_FOUND ("no such setting");
+        }
+    }
+
+    public HashTable<string, HashTable<string, Variant>> read_all (string[] namespaces) throws Error {
+        return new HashTable<string, HashTable<string, Variant>> (str_hash, str_equal);
+    }
+}
+
+/* Answers from a thread of its own, as the portal is asked synchronously */
+void serve_portal () {
+    var ready = new AsyncQueue<bool> ();
+    new Thread<void> ("portal", () => {
+        var context = new MainContext ();
+        context.push_thread_default ();
+        try {
+            var connection = new DBusConnection.for_address_sync (
+                test_bus.get_bus_address (),
+                DBusConnectionFlags.AUTHENTICATION_CLIENT | DBusConnectionFlags.MESSAGE_BUS_CONNECTION);
+            connection.exit_on_close = false;
+            connection.register_object ("/org/freedesktop/portal/desktop", new FakePortal ());
+            connection.call_sync ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                  "RequestName", new Variant ("(su)", "org.freedesktop.portal.Desktop", 0), null,
+                                  DBusCallFlags.NONE, -1);
+        } catch (Error e) {
+            error (e.message);
+        }
+        ready.push (true);
+        new MainLoop (context).run ();
+    });
+    ready.pop ();
+}
+
+/* The test program's own bus, taken for the session and the system one */
+TestDBus? test_bus = null;
+
+/* Zero once the bus is up and GTK started; otherwise what the program is to exit with */
 int start (ref unowned string[] args) {
     // Portals would be started on the bus, and keep the test's output open after it ends
     Environment.set_variable ("GDK_DEBUG", "no-portals", true);
     Environment.set_variable ("ADW_DISABLE_PORTAL", "1", true);
     Test.init (ref args);
     Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR | LogLevelFlags.LEVEL_CRITICAL);
-    var bus = Environment.get_variable ("DBUS_SESSION_BUS_ADDRESS");
-    if (!Gtk.init_check () || bus == null) {
+    // Nothing here may reach the computer's own services
+    Environment.set_variable ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent", true);
+    Environment.set_variable ("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent", true);
+    if (Environment.find_program_in_path ("dbus-daemon") == null) {
+        return 77;
+    }
+
+    // Starting a private bus forgets the display. It starts before GTK, so its watcher inherits no drivers.
+    string[] names = { "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR" };
+    string?[] values = {};
+    foreach (unowned string name in names) {
+        values += Environment.get_variable (name);
+    }
+    test_bus = new TestDBus (TestDBusFlags.NONE);
+    test_bus.up ();
+    for (var i = 0; i < names.length; i++) {
+        if (values[i] != null) {
+            Environment.set_variable (names[i], values[i], true);
+        }
+    }
+    Environment.set_variable ("DBUS_SYSTEM_BUS_ADDRESS", test_bus.get_bus_address (), true);
+    serve_portal ();
+
+    if (!Gtk.init_check ()) {
+        test_bus.stop ();
         return 77;
     }
     Adw.init ();
     Granite.init ();
-    // meson.build gives each test a bus of its own; nothing here may reach the computer's system bus
-    Environment.set_variable ("DBUS_SYSTEM_BUS_ADDRESS", bus, true);
     return 0;
+}
+
+/* Runs the cases, then stops the bus: taking it down would wait for connections that are never let go */
+int finish () {
+    var status = Test.run ();
+    test_bus.stop ();
+    return status;
 }
 
 /* Iterates the main loop until `done`, failing the test after five seconds */
@@ -281,18 +361,38 @@ class FakeFamily : Object {
     }
 }
 
-/* Owns the family service's name on the private bus */
-FakeFamily serve_family () {
-    var family = new FakeFamily ();
+/* The stand-in for oculus-familyd: each case that asks for one gets its own, under the name the program owns */
+FakeFamily family;
+uint family_object = 0;
+bool family_named = false;
+
+void family_up () {
+    family = new FakeFamily ();
     try {
         var connection = Bus.get_sync (BusType.SYSTEM);
-        connection.register_object ("/com/oculusdesktop/Family1", family);
+        family_object = connection.register_object ("/com/oculusdesktop/Family1", family);
     } catch (Error e) {
         error (e.message);
     }
-    var owned_name = false;
-    Bus.own_name (BusType.SYSTEM, "com.oculusdesktop.Family1", BusNameOwnerFlags.NONE, null,
-                  () => owned_name = true, () => error ("the name was lost"));
-    wait_for (() => owned_name);
-    return family;
+    if (!family_named) {
+        var owned_name = false;
+        Bus.own_name (BusType.SYSTEM, "com.oculusdesktop.Family1", BusNameOwnerFlags.NONE, null,
+                      () => owned_name = true, () => error ("the name was lost"));
+        wait_for (() => owned_name);
+        family_named = true;
+    }
+}
+
+void family_down () {
+    // GLib also calls this for a case it frees without having run it (-p, a subprocess)
+    if (family_object == 0) {
+        return;
+    }
+
+    try {
+        Bus.get_sync (BusType.SYSTEM).unregister_object (family_object);
+    } catch (Error e) {
+        error (e.message);
+    }
+    family_object = 0;
 }
